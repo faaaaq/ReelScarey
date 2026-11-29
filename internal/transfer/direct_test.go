@@ -118,6 +118,28 @@ func TestNYAAAndPrivateRSSNormalization(t *testing.T) {
 	}
 }
 
+func TestDirectRSSDoesNotTreatCommentCountsAsDetailsURLs(t *testing.T) {
+	base, _ := url.Parse("https://nyaa.si")
+	feed := `<rss xmlns:nyaa="https://nyaa.si/xmlns/nyaa"><channel>
+		<item><title>With comments</title><comments>0</comments><link>https://nyaa.si/download/2190553.torrent</link><guid>https://nyaa.si/view/2190553</guid><nyaa:size>1 GiB</nyaa:size></item>
+		<item><title>One comment</title><comments>1</comments><link>https://nyaa.si/download/2190554.torrent</link><guid>https://nyaa.si/view/2190554</guid><nyaa:size>1 GiB</nyaa:size></item>
+		<item><title>No details page</title><comments>2</comments><link>https://nyaa.si/download/2190555.torrent</link><nyaa:size>1 GiB</nyaa:size></item>
+	</channel></rss>`
+	items, err := parseDirectRSS([]byte(feed), base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 3 {
+		t.Fatalf("parsed %d items; want 3", len(items))
+	}
+	if items[0].InfoURL != "https://nyaa.si/view/2190553" || items[1].InfoURL != "https://nyaa.si/view/2190554" {
+		t.Fatalf("numeric comments hid the real details GUIDs: %+v", items)
+	}
+	if items[2].InfoURL != "" {
+		t.Fatalf("numeric comment count became a fabricated details URL: %q", items[2].InfoURL)
+	}
+}
+
 func TestDirectMetainfoIdentityAndSessionContainment(t *testing.T) {
 	body := []byte("d4:infod6:lengthi3e4:name9:movie.mkv12:piece lengthi16384e6:pieces20:01234567890123456789ee")
 	hash, e := TorrentHash(body)

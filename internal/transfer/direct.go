@@ -340,7 +340,14 @@ func parseDirectRSS(body []byte, base *url.URL) ([]Candidate, error) {
 		// details page. Accept only a same-origin page that is not the download
 		// itself; never invent one when the feed omits it.
 		for _, candidate := range []string{item.Comments, item.Link, item.GUID} {
-			if strings.TrimSpace(candidate) == "" {
+			candidate = strings.TrimSpace(candidate)
+			if candidate == "" {
+				continue
+			}
+			// Nyaa uses <comments> for the numeric number of comments on some
+			// feeds. It is not a relative path and must never become /0, /1,
+			// etc. A real details GUID later in the list remains usable.
+			if _, err := strconv.ParseUint(candidate, 10, 64); err == nil {
 				continue
 			}
 			page, magnet, ok := releaseLink(base, candidate)
