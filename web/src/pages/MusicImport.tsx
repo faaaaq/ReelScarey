@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Button, TextField } from "@radix-ui/themes";
 import { ArrowLeft, FolderSearch, RefreshCw } from "lucide-react";
 import { Link } from "react-router-dom";
@@ -272,6 +272,91 @@ function fingerprintErrorHelp(error: unknown) {
   );
 }
 
+type InlineAlbumCandidate = {
+  id: string;
+  artist: string;
+  title: string;
+  year: number | null;
+  track_count?: number;
+};
+
+// InlineCandidates lists the closest catalog albums for one unresolved row so
+// the fix does not require opening a modal and retyping the album name.
+function InlineCandidates({
+  scanID,
+  file,
+  disabled,
+  onPick,
+}: {
+  scanID: number;
+  file: MusicScanFile;
+  disabled: boolean;
+  onPick: (query: string) => void;
+}) {
+  const [items, setItems] = useState<InlineAlbumCandidate[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const query = file.tag_album || file.tag_title;
+  async function load() {
+    if (busy || !query) return;
+    setBusy(true);
+    setError("");
+    try {
+      const data = await api<{
+        items: InlineAlbumCandidate[];
+        complete: boolean;
+      }>(
+        `/library/music/scans/${scanID}/corrections?${new URLSearchParams({ album: query })}`,
+        { signal: AbortSignal.timeout(35000) },
+      );
+      setItems(data.items.slice(0, 3));
+    } catch (err) {
+      setError(messageFor(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+  if (!query) return null;
+  return (
+    <div className="mus-inline-candidates">
+      {items === null ? (
+        <Button
+          size="1"
+          variant="ghost"
+          disabled={busy || disabled}
+          onClick={() => void load()}
+        >
+          {busy ? "Searching…" : "Find candidates"}
+        </Button>
+      ) : items.length === 0 ? (
+        <span className="rs-muted rs-small">
+          No catalog album matched “{query}”.
+        </span>
+      ) : (
+        <span className="mus-candidate-list">
+          <span className="rs-muted rs-small">Closest albums:</span>
+          {items.map((item) => (
+            <Button
+              key={item.id}
+              size="1"
+              variant="soft"
+              disabled={disabled}
+              title={[item.title, item.artist, item.year]
+                .filter(Boolean)
+                .join(" · ")}
+              onClick={() => onPick(item.title)}
+            >
+              {item.title}
+              {item.year ? ` (${item.year})` : ""}
+            </Button>
+          ))}
+        </span>
+      )}
+      {error && <span className="rs-muted rs-small"> {error}</span>}
+    </div>
+  );
+}
+
 export function MusicImport() {
   const scans = useLiveResource<MusicScanList>("/library/music/scans", 5000);
   const rootsResource = useResource<LibraryRootsConfig>("/library/roots");
@@ -296,6 +381,7 @@ export function MusicImport() {
   const [correction, setCorrection] = useState<{
     scanID: number;
     files: MusicScanFile[];
+    initialQuery?: string;
   } | null>(null);
   const [correctionNotice, setCorrectionNotice] = useState("");
   const [pending, setPending] = useState(false);
@@ -345,6 +431,7 @@ export function MusicImport() {
   const selectedUnresolved = selectedFiles.filter(
     (file) => file.state === "unresolved",
   );
+  const matchedFiles = items.filter((file) => file.state === "matched");
   const acoustidReady =
     Boolean(acoustid.data?.configured) &&
     Boolean(acoustid.data?.fingerprint_available);
@@ -406,6 +493,7 @@ export function MusicImport() {
     0,
     fileCount - registeredCount - skippedCount,
   );
+  const etaText = useScanEta(phase, phaseActive, progressDone, progressTotal);
   const scanErrorText = scan?.error?.trim() ?? "";
   const scanMessageText = scan?.message?.trim() ?? "";
   const scanMessageDuplicatesError =
@@ -558,6 +646,29 @@ export function MusicImport() {
         method: "POST",
         body: JSON.stringify({
           file_ids: selectedMatched.map((file) => file.id),
+          reviewed: true,
+        }),
+      });
+      setSelected([]);
+      active.reload();
+      scans.reload();
+    } catch (e) {
+      setError(messageFor(e));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  /** Registers every file the matcher resolved, without a manual selection. */
+  async function registerAllMatched() {
+    if (!active.data || matchedFiles.length === 0 || pending) return;
+    setPending(true);
+    setError("");
+    try {
+      await api(`/library/music/scans/${active.data.scan.id}/register`, {
+        method: "POST",
+        body: JSON.stringify({
+          file_ids: matchedFiles.map((file) => file.id),
           reviewed: true,
         }),
       });
@@ -1015,7 +1126,7 @@ export function MusicImport() {
                   kind={phaseKind(phase)}
                   text={
                     progressTotal > 0
-                      ? `${progressDone} of ${progressTotal} files`
+                      ? `${progressDone} of ${progressTotal} files${etaText ? ` · ${etaText}` : ""}`
                       : undefined
                   }
                 />
@@ -1172,34 +1283,37 @@ export function MusicImport() {
             />
             <div
               className="mus-scan-summary"
-              role="group"
+              role="tablist"
               aria-label="Scanned file filter"
             >
-              <label>
-                Show{" "}
-                <select
-                  aria-label="Scanned file filter"
-                  value={fileFilter}
-                  onChange={(event) => {
-                    setFileFilter(event.target.value);
+              {[
+                {
+                  value: "unresolved",
+                  label: `Unresolved (${unresolvedCount})`,
+                },
+                { value: "matched", label: `Matched (${matchedCount})` },
+                {
+                  value: "registered",
+                  label: `Registered (${registeredCount})`,
+                },
+                { value: "skipped", label: `Skipped (${skippedCount})` },
+                { value: "all", label: `All scanned files (${fileCount})` },
+              ].map((tab) => (
+                <Button
+                  key={tab.value}
+                  size="1"
+                  role="tab"
+                  aria-selected={fileFilter === tab.value}
+                  variant={fileFilter === tab.value ? "solid" : "soft"}
+                  onClick={() => {
+                    setFileFilter(tab.value);
                     setFilterInitialized(true);
                     setPage(1);
                   }}
                 >
-                  <option value="unresolved">
-                    Unresolved ({unresolvedCount})
-                  </option>
-                  <option value="matched">Matched ({matchedCount})</option>
-                  <option value="registered">
-                    Registered ({registeredCount})
-                  </option>
-                  <option value="skipped">Skipped ({skippedCount})</option>
-                  <option value="all">All scanned files ({fileCount})</option>
-                </select>
-              </label>
-              <span className="rs-muted rs-small">
-                The list shows only the selected review state.
-              </span>
+                  {tab.label}
+                </Button>
+              ))}
             </div>
             {(active.data.items ?? []).length > 0 ? (
               <Table
@@ -1294,6 +1408,25 @@ export function MusicImport() {
                         {file.error && (
                           <span className="rs-muted"> · {file.error}</span>
                         )}
+                        {file.state === "unresolved" && (
+                          <InlineCandidates
+                            scanID={file.scan_id}
+                            file={file}
+                            disabled={
+                              pending ||
+                              phaseActive ||
+                              workflowBusy ||
+                              phase === "cancelled"
+                            }
+                            onPick={(query) =>
+                              setCorrection({
+                                scanID: file.scan_id,
+                                files: [file],
+                                initialQuery: query,
+                              })
+                            }
+                          />
+                        )}
                       </td>
                       <td>
                         {[
@@ -1324,6 +1457,15 @@ export function MusicImport() {
                         >
                           {file.state}
                         </Label>
+                        {file.ambiguous && (
+                          <span
+                            className="rs-muted rs-small"
+                            title="More than one catalog identity fit this file, so it was left for review instead of guessing."
+                          >
+                            {" "}
+                            · ambiguous
+                          </span>
+                        )}
                       </td>
                       <td className="is-actions">
                         {file.state === "unresolved" && (
@@ -1397,6 +1539,13 @@ export function MusicImport() {
                 onClick={() => void register()}
               >
                 Register selected ({selectedMatched.length})
+              </Button>
+              <Button
+                variant="soft"
+                disabled={pending || matchedFiles.length === 0}
+                onClick={() => void registerAllMatched()}
+              >
+                Register all matched ({matchedFiles.length})
               </Button>
               <Button
                 variant="soft"
@@ -1886,6 +2035,7 @@ export function MusicImport() {
         <MusicMatchCorrection
           scanID={correction.scanID}
           files={correction.files}
+          initialQuery={correction.initialQuery}
           onClose={() => setCorrection(null)}
           onSaved={(matched) => {
             setCorrection(null);
@@ -1900,4 +2050,38 @@ export function MusicImport() {
       )}
     </>
   );
+}
+
+/**
+ * Estimates the time left from the observed rate since the phase began. It
+ * only reports once enough progress exists for the estimate to be stable.
+ */
+function useScanEta(
+  phase: string,
+  active: boolean,
+  done: number,
+  total: number,
+): string {
+  const start = useRef<{ phase: string; at: number; done: number } | null>(
+    null,
+  );
+  if (!active || total <= 0) {
+    start.current = null;
+    return "";
+  }
+  if (
+    !start.current ||
+    start.current.phase !== phase ||
+    done < start.current.done
+  ) {
+    start.current = { phase, at: Date.now(), done };
+  }
+  const elapsed = (Date.now() - start.current.at) / 1000;
+  const progressed = done - start.current.done;
+  if (progressed < 5 || elapsed < 5 || done >= total) return "";
+  const seconds = Math.round(((total - done) / progressed) * elapsed);
+  if (seconds < 60) return "under a minute left";
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `about ${minutes} min left`;
+  return `about ${Math.floor(minutes / 60)} h ${minutes % 60} min left`;
 }

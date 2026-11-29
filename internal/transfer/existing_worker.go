@@ -72,6 +72,11 @@ func (s *Service) runLibrary(ctx context.Context, logger *slog.Logger) {
 	}
 }
 func (s *Service) ProcessLibraryNext(ctx context.Context) (bool, error) {
+	// Duplicate deletion takes the exclusive media gate internally so its
+	// filesystem decisions cannot race cancellation or keeper remapping.
+	if handled, e := s.processDuplicateDeletion(ctx); handled {
+		return true, e
+	}
 	defer organization.ReadMedia()()
 	if e := organization.EnsureMediaAvailable(ctx, s.db); e != nil {
 		return false, e
@@ -432,7 +437,7 @@ func (s *Service) verifyExisting(ctx context.Context, id, owner string) error {
 	if kind != scan.Kind {
 		return mappingError()
 	}
-	if e = existingTargetFree(ctx, tx, *f.MediaID, kind, f.targets); e != nil {
+	if e = existingTargetFree(ctx, tx, *f.MediaID, kind, f.targets, f.allowVersions); e != nil {
 		return e
 	}
 	var exists int

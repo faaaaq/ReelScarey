@@ -507,12 +507,14 @@ describe("existing-library duplicate variants and review reset", () => {
       "Multiple files map to the same episode. Choose one file to register for this episode and skip the duplicate variants.",
   });
 
-  it("registers only the explicitly chosen duplicate variant", async () => {
+  it("keeps only the selected file and confirms permanent deletion of the other", async () => {
     const keep = duplicateFile("c".repeat(32), "mkv", 3000000000);
     const other = duplicateFile("d".repeat(32), "mp4", 1000000000);
     const group = {
       key: "episode:501",
+      media_id: 1,
       series_title: "Hunter x Hunter",
+      series_year: 2011,
       episode: {
         episode_id: 501,
         tmdb_id: 4629801,
@@ -536,14 +538,20 @@ describe("existing-library duplicate variants and review reset", () => {
     await userEvent.click(
       within(panel).getByRole("radio", { name: /A x Hard x Master\.mkv/ }),
     );
-    await userEvent.click(
-      within(panel).getByRole("checkbox", {
-        name: /I chose one file for this episode/,
-      }),
-    );
+    expect(
+      screen.queryByRole("button", { name: "Replace a registered file" }),
+    ).not.toBeInTheDocument();
     await userEvent.click(
       within(panel).getByRole("button", {
-        name: "Register selected variant",
+        name: "Keep selected & delete others",
+      }),
+    );
+    const confirmation = screen.getByRole("alertdialog");
+    expect(confirmation).toHaveTextContent(other.full_path);
+    expect(confirmation).toHaveTextContent("This cannot be undone.");
+    await userEvent.click(
+      within(confirmation).getByRole("button", {
+        name: "Delete unselected files",
       }),
     );
     await waitFor(() => {
@@ -554,12 +562,194 @@ describe("existing-library duplicate variants and review reset", () => {
       expect(JSON.parse(String(call?.[1]?.body))).toEqual({
         key: "episode:501",
         keep_file_id: keep.id,
+        action: "delete_others",
         reviewed: true,
       });
       expect(call?.[1]?.headers).toMatchObject({
         "X-CSRF-Token": "fixture-csrf",
       });
     });
+  });
+
+  it("keeps every duplicate as an episode version without opening deletion review", async () => {
+    const keep = duplicateFile("c".repeat(32), "mkv", 3000000000);
+    const other = duplicateFile("d".repeat(32), "mp4", 1000000000);
+    const group = {
+      key: "episode:501",
+      media_id: 1,
+      series_title: "Hunter x Hunter",
+      series_year: 2011,
+      episode: {
+        episode_id: 501,
+        tmdb_id: 4629801,
+        season: 2,
+        number: 1,
+        title: "A x Hard x Master",
+      },
+      files: [keep, other],
+    };
+    const fetch = setup((url, options) => {
+      if (url.endsWith(`/library/imports/${scan.id}/duplicates`))
+        return Response.json({ items: [group], truncated: false });
+      if (url.endsWith("/duplicates/resolve") && options?.method === "POST")
+        return Response.json({ queued: true, kept: 2 }, { status: 202 });
+    }, "series");
+    mount();
+    const panel = await screen.findByRole("region", {
+      name: "Duplicate episode files",
+    });
+    await userEvent.click(
+      within(panel).getByRole("button", { name: "Keep all as versions" }),
+    );
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    await waitFor(() => {
+      const call = fetch.mock.calls.find(([url]) =>
+        url.endsWith("/duplicates/resolve"),
+      );
+      expect(call).toBeTruthy();
+      expect(JSON.parse(String(call?.[1]?.body))).toEqual({
+        key: "episode:501",
+        keep_file_id: keep.id,
+        action: "keep_versions",
+        reviewed: true,
+      });
+    });
+  });
+
+  it("corrects only season and episode mapping without generic title search", async () => {
+    const keep = duplicateFile("c".repeat(32), "mkv", 3000000000);
+    const other = duplicateFile("d".repeat(32), "mp4", 1000000000);
+    const current = {
+      episode_id: 501,
+      tmdb_id: 4629801,
+      season: 2,
+      number: 1,
+      title: "A x Hard x Master",
+    };
+    const alternate = {
+      episode_id: 502,
+      tmdb_id: 4629802,
+      season: 2,
+      number: 2,
+      title: "Strengthen x And x Threaten",
+    };
+    const mappedKeep = { ...keep, duplicate: true, episodes: [current] };
+    const mappedOther = { ...other, duplicate: true, episodes: [current] };
+    const group = {
+      key: "episode:501",
+      media_id: 1,
+      series_title: "Hunter x Hunter",
+      series_year: 2011,
+      episode: current,
+      files: [mappedKeep, mappedOther],
+    };
+    let corrected = false;
+    const fetch = setup((url, options) => {
+      if (url.includes(`/library/imports/${scan.id}?`))
+        return Response.json({
+          scan: { ...scan, kind: "series" },
+          items: corrected ? [] : [mappedKeep],
+          page: 1,
+          total: corrected ? 0 : 1,
+          limit: 50,
+        });
+      if (url.endsWith(`/library/imports/${scan.id}/duplicates`))
+        return Response.json({
+          items: [corrected ? { ...group, files: [mappedOther] } : group],
+          truncated: false,
+        });
+      if (url.endsWith("/library/series/1"))
+        return Response.json({
+          ...movie,
+          id: 1,
+          kind: "series",
+          title: "Hunter x Hunter",
+          year: 2011,
+          revision: 1,
+          seasons: [
+            { id: 2, number: 2, title: "Season 2", loaded_at: "saved" },
+          ],
+        });
+      if (url.endsWith("/seasons/2"))
+        return Response.json({
+          season: { id: 2, number: 2, loaded_at: "saved" },
+          revision: 1,
+          episodes: [
+            { id: 501, number: 1, title: current.title, available: false },
+            { id: 502, number: 2, title: alternate.title, available: false },
+          ],
+        });
+      if (url.endsWith("/register") && options?.method === "POST") {
+        corrected = true;
+        return Response.json({ queued: true }, { status: 202 });
+      }
+    }, "series");
+    mount();
+    const panel = await screen.findByRole("region", {
+      name: "Duplicate episode files",
+    });
+    expect(
+      screen.queryByRole("button", { name: "Review match" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Resolve duplicate above" }),
+    ).toBeInTheDocument();
+    await userEvent.click(
+      within(panel).getByRole("radio", { name: /A x Hard x Master\.mkv/ }),
+    );
+    await userEvent.click(
+      within(panel).getByRole("button", {
+        name: "Correct season / episode",
+      }),
+    );
+    const dialog = screen.getByRole("dialog");
+    expect(
+      within(dialog).queryByRole("textbox", { name: "Match title search" }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(dialog).queryByRole("button", { name: "Search TV providers" }),
+    ).not.toBeInTheDocument();
+    const first = await within(dialog).findByRole("checkbox", {
+      name: "E01 · A x Hard x Master",
+    });
+    expect(first).toBeChecked();
+    await userEvent.click(
+      within(dialog).getByRole("checkbox", {
+        name: "E02 · Strengthen x And x Threaten",
+      }),
+    );
+    await userEvent.click(first);
+    await userEvent.click(
+      within(dialog).getByRole("checkbox", {
+        name: "I checked this file’s season and episode mapping.",
+      }),
+    );
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Save episode mapping" }),
+    );
+    await waitFor(() => expect(corrected).toBe(true));
+    const call = fetch.mock.calls.find(([url]) => url.endsWith("/register"));
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({
+      media_id: 1,
+      episode_ids: [502],
+      reviewed: true,
+    });
+    expect(
+      fetch.mock.calls.some(([url]) =>
+        String(url).includes("/library/imports/catalog"),
+      ),
+    ).toBe(false);
+    expect(
+      fetch.mock.calls.some(([url]) => String(url).includes("/providers/tmdb")),
+    ).toBe(false);
+    expect(
+      await within(panel).findByText(
+        "One file remains from this duplicate review",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(panel).getByRole("button", { name: "Register remaining file" }),
+    ).toBeInTheDocument();
   });
 
   it("resets a previous title query when another file opens in the same review", async () => {

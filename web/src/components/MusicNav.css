@@ -1,0 +1,26 @@
+.mus-subnav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  padding: 0.5rem 1rem 0;
+  border-bottom: 1px solid var(--gray-a4);
+}
+
+.mus-subnav-link {
+  padding: 0.35rem 0.7rem;
+  border-radius: 6px;
+  color: var(--gray-11);
+  font-size: 0.875rem;
+  text-decoration: none;
+}
+
+.mus-subnav-link:hover {
+  background: var(--gray-a3);
+  color: var(--gray-12);
+}
+
+.mus-subnav-link.is-active {
+  background: var(--accent-a3);
+  color: var(--accent-11);
+  font-weight: 600;
+}

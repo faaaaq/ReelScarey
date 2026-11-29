@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	MaxScanFiles = 20000
+	MaxScanFiles = 100000
 	MaxScanDepth = 24
 )
 
@@ -29,7 +29,7 @@ var audioExtensions = map[string]bool{
 }
 
 var (
-	errScanLimit     = errors.New("The folder contains more than 20,000 audio files. Narrow the folder.")
+	errScanLimit     = errors.New("The folder contains more than 100,000 audio files. Narrow the folder.")
 	errScanCancelled = errors.New("The scan was cancelled.")
 )
 
@@ -87,6 +87,7 @@ type ScanFile struct {
 	TrackID                   *int64 `json:"track_id"`
 	State                     string `json:"state"`
 	Error                     string `json:"error"`
+	Ambiguous                 bool   `json:"ambiguous"`
 }
 
 type ScanList struct {
@@ -105,7 +106,7 @@ type ScanPage struct {
 }
 
 const scanColumns = `id, root, state, full_scan, phase, progress_total, progress_done, current_path, message, file_count, matched_count, unresolved_count, registered_count, skipped_count, request, requested_at, work_until, error, created_at, updated_at`
-const scanFileColumns = `id, scan_id, relative_path, size_bytes, modified_at, sha256, format, duration_ms, bitrate, sample_rate, channels, tag_artist, tag_album_artist, tag_album, tag_title, tag_track, tag_disc, tag_year, tag_musicbrainz_artist, tag_musicbrainz_album, tag_musicbrainz_release_group, tag_musicbrainz_track, tag_musicbrainz_recording, tag_json, artist_id, album_id, track_id, state, error`
+const scanFileColumns = `id, scan_id, relative_path, size_bytes, modified_at, sha256, format, duration_ms, bitrate, sample_rate, channels, tag_artist, tag_album_artist, tag_album, tag_title, tag_track, tag_disc, tag_year, tag_musicbrainz_artist, tag_musicbrainz_album, tag_musicbrainz_release_group, tag_musicbrainz_track, tag_musicbrainz_recording, tag_json, artist_id, album_id, track_id, state, error, ambiguous`
 
 func scanScan(row interface{ Scan(...any) error }) (Scan, error) {
 	var s Scan
@@ -117,7 +118,7 @@ func scanScan(row interface{ Scan(...any) error }) (Scan, error) {
 
 func scanScanFile(row interface{ Scan(...any) error }) (ScanFile, error) {
 	var f ScanFile
-	err := row.Scan(&f.ID, &f.ScanID, &f.RelativePath, &f.SizeBytes, &f.ModifiedAt, &f.SHA256, &f.Format, &f.DurationMS, &f.Bitrate, &f.SampleRate, &f.Channels, &f.Artist, &f.AlbumArtist, &f.Album, &f.Title, &f.Track, &f.Disc, &f.Year, &f.MusicBrainzArtistID, &f.MusicBrainzAlbumID, &f.MusicBrainzReleaseGroupID, &f.MusicBrainzTrackID, &f.MusicBrainzRecordingID, &f.TagJSON, &f.ArtistID, &f.AlbumID, &f.TrackID, &f.State, &f.Error)
+	err := row.Scan(&f.ID, &f.ScanID, &f.RelativePath, &f.SizeBytes, &f.ModifiedAt, &f.SHA256, &f.Format, &f.DurationMS, &f.Bitrate, &f.SampleRate, &f.Channels, &f.Artist, &f.AlbumArtist, &f.Album, &f.Title, &f.Track, &f.Disc, &f.Year, &f.MusicBrainzArtistID, &f.MusicBrainzAlbumID, &f.MusicBrainzReleaseGroupID, &f.MusicBrainzTrackID, &f.MusicBrainzRecordingID, &f.TagJSON, &f.ArtistID, &f.AlbumID, &f.TrackID, &f.State, &f.Error, &f.Ambiguous)
 	return f, err
 }
 
@@ -175,6 +176,13 @@ func (s *Service) StartScanRootsFull(ctx context.Context, roots []string, full b
 		}
 	}
 	if err = tx.Commit(); err != nil {
+		return Scan{}, err
+	}
+	// Keep the review state of the ten most recent finished scans and drop the
+	// older per-file rows, so the table cannot grow without bound.
+	if _, err = s.store.db.ExecContext(ctx, `DELETE FROM music_scan_files WHERE scan_id IN (
+		SELECT id FROM music_scans WHERE state IN ('completed','cancelled','failed')
+		ORDER BY id DESC LIMIT -1 OFFSET 10)`); err != nil {
 		return Scan{}, err
 	}
 	go s.runScan(context.WithoutCancel(ctx), id, clean, full)
@@ -633,19 +641,60 @@ func (s *Service) matchScan(ctx context.Context, id int64) error {
 	if err := rows.Err(); err != nil {
 		return err
 	}
+	// Match every file first, then write the results in one transaction. The
+	// matcher reads the catalog, so interleaving reads with writes on the same
+	// connection would risk a lock conflict.
+	type matchResult struct {
+		id                       int64
+		artistID, albumID, track int64
+		state, message           string
+		ambiguous                bool
+	}
+	results := make([]matchResult, 0, len(files))
 	for _, file := range files {
 		artistID, albumID, trackID, matchErr := s.matchFile(ctx, file)
 		state, message := "matched", ""
+		ambiguous := false
 		if matchErr != nil {
+			var domainErr *Error
+			if !errors.As(matchErr, &domainErr) {
+				return matchErr
+			}
 			state, message = "unresolved", matchErr.Error()
 			artistID, albumID, trackID = 0, 0, 0
+			ambiguous = isAmbiguousMatchCode(domainErr.Code)
 		}
-		if _, err := s.store.db.ExecContext(ctx, `UPDATE music_scan_files SET artist_id=?,album_id=?,track_id=?,state=?,error=?,updated_at=unixepoch() WHERE id=?`,
-			nullableID(artistID), nullableID(albumID), nullableID(trackID), state, message, file.ID); err != nil {
+		results = append(results, matchResult{file.ID, artistID, albumID, trackID, state, message, ambiguous})
+	}
+	if len(results) == 0 {
+		return nil
+	}
+	tx, err := s.store.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	stmt, err := tx.PrepareContext(ctx, `UPDATE music_scan_files SET artist_id=?,album_id=?,track_id=?,state=?,error=?,ambiguous=?,updated_at=unixepoch() WHERE id=?`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	for _, r := range results {
+		if _, err := stmt.ExecContext(ctx, nullableID(r.artistID), nullableID(r.albumID), nullableID(r.track), r.state, r.message, r.ambiguous, r.id); err != nil {
 			return err
 		}
 	}
-	return nil
+	return tx.Commit()
+}
+
+// isAmbiguousMatchCode reports provider codes that mean "more than one
+// candidate", which the review flow must resolve by hand.
+func isAmbiguousMatchCode(code string) bool {
+	switch code {
+	case "music_ambiguous_artist", "music_ambiguous_album", "music_ambiguous_tracklist", "music_acoustid_ambiguous_release_group":
+		return true
+	}
+	return false
 }
 
 func (s *Service) matchFile(ctx context.Context, file ScanFile) (int64, int64, int64, error) {
@@ -697,135 +746,6 @@ func (s *Service) matchFile(ctx context.Context, file ScanFile) (int64, int64, i
 		return 0, 0, 0, err
 	}
 	return artistID, albumID, trackID, nil
-}
-
-// findCatalogAlbum resolves one saved album by normalized title inside one
-// artist. It never creates anything and never guesses between two exact titles.
-func (s *Service) findCatalogAlbum(ctx context.Context, title, artistName string) (int64, int64, error) {
-	if strings.TrimSpace(artistName) == "" {
-		return 0, 0, nil
-	}
-	seen := map[int64]bool{}
-	ids := []int64{}
-	for _, name := range artistNameVariants(artistName) {
-		rows, err := s.store.db.QueryContext(ctx, `SELECT id,name FROM music_artists WHERE lower(trim(name))=lower(?) ORDER BY id`, name)
-		if err != nil {
-			return 0, 0, err
-		}
-		for rows.Next() {
-			var id int64
-			var stored string
-			if err := rows.Scan(&id, &stored); err != nil {
-				rows.Close()
-				return 0, 0, err
-			}
-			if !seen[id] && artistNamesEqual(stored, artistName) {
-				seen[id] = true
-				ids = append(ids, id)
-			}
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return 0, 0, err
-		}
-		rows.Close()
-	}
-	artistID, albumID, _, err := s.albumByTitleInArtists(ctx, ids, title)
-	return artistID, albumID, err
-}
-
-// artistNameVariants covers the common "The ..." article difference without a
-// full catalog scan.
-func artistNameVariants(name string) []string {
-	name = strings.TrimSpace(name)
-	if name == "" {
-		return nil
-	}
-	out := []string{name}
-	if len(name) > 4 && strings.EqualFold(name[:4], "the ") {
-		if trimmed := strings.TrimSpace(name[4:]); trimmed != "" {
-			out = append(out, trimmed)
-		}
-	} else {
-		out = append(out, "The "+name)
-	}
-	if group, ok := reviewedArtistAlias(name); ok {
-		seen := map[string]bool{}
-		for _, existing := range out {
-			seen[strings.ToLower(strings.TrimSpace(existing))] = true
-		}
-		for _, alias := range group.names {
-			key := strings.ToLower(strings.TrimSpace(alias))
-			if !seen[key] {
-				seen[key] = true
-				out = append(out, alias)
-			}
-		}
-	}
-	return out
-}
-
-func (s *Service) albumByTitleInArtists(ctx context.Context, artistIDs []int64, title string) (int64, int64, bool, error) {
-	matchedArtist, matchedAlbum := int64(0), int64(0)
-	for _, artistID := range artistIDs {
-		albumID, ok, err := s.findAlbumIDByTitle(ctx, artistID, title)
-		if err != nil {
-			return 0, 0, false, err
-		}
-		if !ok {
-			continue
-		}
-		if matchedAlbum != 0 && matchedAlbum != albumID {
-			return 0, 0, false, &Error{Code: "music_ambiguous_album", Message: fmt.Sprintf("More than one saved album matches this file's title %q. Tag the file with the MusicBrainz release-group ID.", title)}
-		}
-		matchedArtist, matchedAlbum = artistID, albumID
-	}
-	return matchedArtist, matchedAlbum, matchedAlbum != 0, nil
-}
-
-// findAlbumIDByTitle keeps the common exact-title case to one indexed query and
-// only loads the bounded album list when Unicode or punctuation folding is
-// needed. Two exact matches are reported as no match, never guessed.
-func (s *Service) findAlbumIDByTitle(ctx context.Context, artistID int64, title string) (int64, bool, error) {
-	rows, err := s.store.db.QueryContext(ctx, `SELECT id FROM music_albums WHERE artist_id=? AND lower(trim(title))=lower(?) ORDER BY id LIMIT 2`, artistID, title)
-	if err != nil {
-		return 0, false, err
-	}
-	ids := []int64{}
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return 0, false, err
-		}
-		ids = append(ids, id)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return 0, false, err
-	}
-	rows.Close()
-	switch len(ids) {
-	case 1:
-		return ids[0], true, nil
-	case 2:
-		return 0, false, nil
-	}
-	albums, err := s.store.Albums(ctx, artistID)
-	if err != nil {
-		return 0, false, err
-	}
-	found := int64(0)
-	for _, album := range albums {
-		if !matchNameEqual(album.Title, title) {
-			continue
-		}
-		if found != 0 && found != album.ID {
-			return 0, false, nil
-		}
-		found = album.ID
-	}
-	return found, found != 0, nil
 }
 
 // matchTrack finds the catalog track inside an album that was already resolved

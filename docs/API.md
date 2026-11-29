@@ -342,8 +342,13 @@ response adds `fingerprinted` and `provider_calls`. GET/PUT/DELETE
 `{configured, updated_at, fingerprint_available, message}`, saves `{api_key}`
 after basic format validation or removes the key; the key is never returned.
 
-GET `/api/v1/library/music/scans/{id}/corrections?album=...` returns
-`{items,complete}` for a bounded MusicBrainz album search. Use
+GET/POST `/api/v1/library/music/aliases` lists or saves owner-maintained
+artist aliases as `{alias, canonical}`; DELETE
+`/api/v1/library/music/aliases/{id}` removes one. An alias maps a local
+spelling to the catalog artist name and is used when a scan looks up an artist
+by name.
+
+GET `/api/v1/library/music/scans/{id}/corrections?album=...` returns`{items,complete}` for a bounded MusicBrainz album search. Use
 `?release_group_id=...` on the same route to preview an album and its tracks.
 Pass `source=itunes` with `album` to search iTunes or with `collection_id`
 to preview its tracklist. Save reviewed iTunes assignments using the local
@@ -697,7 +702,7 @@ same-origin validation. Reads never start a filesystem scan.
 | GET | `/api/v1/library/imports/{id}?page=1&state=` | Scan status/counts, its root snapshot, plus 50 discovered files; optional review/matched/blocked/registered/skipped filter |
 | POST | `/api/v1/library/imports/{id}/cancel` | `{}`; stop discovery; prior reviewed registrations remain independent |
 | GET | `/api/v1/library/imports/{id}/duplicates` | Up to 100 unresolved same-episode duplicate groups with every claiming file; read-only |
-| POST | `/api/v1/library/imports/{id}/duplicates/resolve` | `{key,keep_file_id,reviewed:true}`; queue the chosen file and mark the other variants skipped; 202 |
+| POST | `/api/v1/library/imports/{id}/duplicates/resolve` | `{key,keep_file_id,action,reviewed:true}`; `action:"delete_others"` queues the selected file and journals permanent deletion of the others, while `action:"keep_versions"` queues every distinct file as an episode version. The action is required so older non-destructive clients cannot delete accidentally; 202 |
 | DELETE | `/api/v1/library/imports/{id}` | `{}`; forget finished review records; refuses active discovery/matching/verification; never deletes registered media |
 | POST | `/api/v1/library/import/backup/preview` | Raw Radarr or Sonarr backup ZIP (≤256 MiB) or iCalendar export (≤5 MiB); returns source, title list and `in_library`; reads only Movies/Series or SUMMARY/DTSTART/UID |
 | POST | `/api/v1/library/import/backup/apply` | `{items:[{kind,tmdb_id,tvdb_id,monitored}]}`; adds the reviewed titles from a backup or calendar; returns added/skipped/errors |

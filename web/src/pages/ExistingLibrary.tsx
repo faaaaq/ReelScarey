@@ -78,6 +78,8 @@ export type DiscoveredFile = {
   destination?: string;
   planned_operation?: string;
   match_evidence?: string[];
+  duplicate?: boolean;
+  deletion_pending?: boolean;
 };
 export type DiscoveredPage = {
   items: DiscoveredFile[];
@@ -109,7 +111,9 @@ export type DuplicateFile = {
 };
 export type DuplicateGroup = {
   key: string;
+  media_id: number;
   series_title: string;
+  series_year?: number | null;
   episode: DuplicateEpisode;
   files: DuplicateFile[];
 };
@@ -1009,28 +1013,50 @@ function ScanReview({
                   }
                 />
                 <div className="scan-file-actions">
-                  {["review", "blocked"].includes(item.state) && (
+                  {item.deletion_pending ? (
                     <>
-                      <Button disabled={busy} onClick={() => setFile(item)}>
-                        Review match
-                      </Button>
+                      <span role="status">
+                        Permanent deletion is pending. The selected version is
+                        preserved.
+                      </span>
                       <Button
                         variant="soft"
                         disabled={busy}
                         onClick={() => void action("skip", item.id)}
                       >
-                        Skip file
+                        Cancel deletion
                       </Button>
                     </>
-                  )}
-                  {item.state === "review" && (
-                    <Button asChild variant="soft">
-                      <Link
-                        to={`/organization?replacement_source=${encodeURIComponent(item.id)}`}
-                      >
-                        Replace a registered file
-                      </Link>
+                  ) : item.duplicate &&
+                    ["review", "blocked"].includes(item.state) ? (
+                    <Button
+                      variant="soft"
+                      onClick={() =>
+                        document
+                          .getElementById("duplicate-groups")
+                          ?.scrollIntoView({
+                            behavior: "smooth",
+                            block: "start",
+                          })
+                      }
+                    >
+                      Resolve duplicate above
                     </Button>
+                  ) : (
+                    ["review", "blocked"].includes(item.state) && (
+                      <>
+                        <Button disabled={busy} onClick={() => setFile(item)}>
+                          Review match
+                        </Button>
+                        <Button
+                          variant="soft"
+                          disabled={busy}
+                          onClick={() => void action("skip", item.id)}
+                        >
+                          Skip file
+                        </Button>
+                      </>
+                    )
                   )}
                   {item.state === "registered" && item.media_id && (
                     <Link
@@ -1108,15 +1134,16 @@ function DuplicateGroups({
     <section
       className="rs-panel scan-overview"
       aria-label="Duplicate episode files"
+      id="duplicate-groups"
     >
       <div className="scan-header">
         <div>
           <p className="rs-form-help">3 · Resolve duplicates</p>
           <h2>Duplicate episode files</h2>
           <p className="scan-sub">
-            These files map to the same canonical episode. Choose one file for
-            each episode and confirm. Nothing is registered until you choose.
-            The other variants stay unregistered.
+            Keep one and permanently delete the others, keep every file as an
+            episode version, or correct a file’s season and episode. Nothing
+            changes until you choose.
           </p>
         </div>
         <span className="rs-label is-warning">Needs a choice</span>
@@ -1130,7 +1157,7 @@ function DuplicateGroups({
       <div className="rs-stack">
         {page.items.map((group) => (
           <DuplicateGroupCard
-            key={group.key}
+            key={`${group.key}:${group.files.map((file) => file.id).join(",")}`}
             scanID={scanID}
             group={group}
             reload={reload}
@@ -1149,12 +1176,17 @@ function DuplicateGroupCard({
   group: DuplicateGroup;
   reload: () => void;
 }) {
-  const [keep, setKeep] = useState("");
-  const [reviewed, setReviewed] = useState(false);
+  const [keep, setKeep] = useState(
+    group.files.length === 1 ? group.files[0].id : "",
+  );
+  const [correcting, setCorrecting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  async function resolve() {
-    if (!keep || !reviewed || busy) return;
+  const selected = group.files.find((candidate) => candidate.id === keep);
+  const deleted = group.files.filter((candidate) => candidate.id !== keep);
+  async function resolve(action: "delete_others" | "keep_versions") {
+    if (busy || (action === "delete_others" && (!keep || !deleted.length)))
+      return;
     setBusy(true);
     setError("");
     try {
@@ -1162,7 +1194,8 @@ function DuplicateGroupCard({
         method: "POST",
         body: JSON.stringify({
           key: group.key,
-          keep_file_id: keep,
+          keep_file_id: keep || group.files[0].id,
+          action,
           reviewed: true,
         }),
       });
@@ -1176,6 +1209,21 @@ function DuplicateGroupCard({
   const label = `S${String(group.episode.season).padStart(2, "0")}E${String(
     group.episode.number,
   ).padStart(2, "0")}`;
+  const correctionFile: DiscoveredFile | undefined = selected
+    ? {
+        id: selected.id,
+        scan_id: scanID,
+        path: selected.path,
+        full_path: selected.full_path,
+        hint: selected.hint,
+        size_bytes: selected.size_bytes,
+        mtime: 0,
+        state: "review",
+        media_id: group.media_id,
+        media_file_id: null,
+        message: selected.message,
+      }
+    : undefined;
   return (
     <article className="scan-file-row" aria-label={label}>
       <div className="scan-file-head">
@@ -1184,12 +1232,18 @@ function DuplicateGroupCard({
             {group.series_title} · {label} · {group.episode.title}
           </h3>
           <p className="scan-file-meta">
-            {group.files.length} files claim this episode
+            {group.files.length === 1
+              ? "One file remains from this duplicate review"
+              : `${group.files.length} files claim this episode`}
           </p>
         </div>
       </div>
       <fieldset className="backup-fields" disabled={busy}>
-        <legend>Choose the file to register for this episode</legend>
+        <legend>
+          {group.files.length === 1
+            ? "Remaining file"
+            : "Choose the file to keep or correct"}
+        </legend>
         {group.files.map((candidate) => (
           <label className="rs-check" key={candidate.id}>
             <input
@@ -1199,7 +1253,7 @@ function DuplicateGroupCard({
               checked={keep === candidate.id}
               onChange={() => {
                 setKeep(candidate.id);
-                setReviewed(false);
+                setError("");
               }}
             />
             <span>
@@ -1211,62 +1265,152 @@ function DuplicateGroupCard({
           </label>
         ))}
       </fieldset>
-      <label className="rs-check">
-        <input
-          type="checkbox"
-          checked={reviewed}
-          disabled={busy || !keep}
-          onChange={(e) => setReviewed(e.target.checked)}
-        />
-        <span>
-          I chose one file for this episode. The other variants stay
-          unregistered.
-        </span>
-      </label>
+      <p className="rs-form-help">
+        {group.files.length === 1
+          ? "Register this file at the episode above, or correct its mapping first."
+          : "Delete only the unselected files, or keep every file as a separate version of this episode."}
+      </p>
       {error && (
         <p role="alert" className="rs-alert is-danger">
           {error}
         </p>
       )}
       <div className="rs-form-actions">
+        {group.files.length > 1 && (
+          <AlertDialog.Root>
+            <AlertDialog.Trigger>
+              <Button color="red" disabled={busy || !keep}>
+                {busy ? "Working…" : "Keep selected & delete others"}
+              </Button>
+            </AlertDialog.Trigger>
+            <AlertDialog.Content>
+              <AlertDialog.Title>
+                Permanently delete{" "}
+                {deleted.length === 1
+                  ? "this file"
+                  : `these ${deleted.length} files`}
+                ?
+              </AlertDialog.Title>
+              <AlertDialog.Description>
+                {selected?.path.split("/").at(-1)} will be kept. The following
+                files will be permanently deleted after their identities are
+                rechecked. This cannot be undone.
+              </AlertDialog.Description>
+              <ul>
+                {deleted.map((candidate) => (
+                  <li key={candidate.id}>
+                    <code>{candidate.full_path}</code>
+                  </li>
+                ))}
+              </ul>
+              <div className="rs-form-actions">
+                <AlertDialog.Cancel>
+                  <Button variant="soft">Cancel</Button>
+                </AlertDialog.Cancel>
+                <AlertDialog.Action>
+                  <Button
+                    color="red"
+                    onClick={() => void resolve("delete_others")}
+                  >
+                    Delete unselected files
+                  </Button>
+                </AlertDialog.Action>
+              </div>
+            </AlertDialog.Content>
+          </AlertDialog.Root>
+        )}
         <Button
-          disabled={busy || !keep || !reviewed}
-          onClick={() => void resolve()}
+          variant="soft"
+          disabled={busy}
+          onClick={() => void resolve("keep_versions")}
         >
-          {busy ? "Resolving…" : "Register selected variant"}
+          {group.files.length === 1
+            ? "Register remaining file"
+            : "Keep all as versions"}
+        </Button>
+        <Button
+          variant="soft"
+          disabled={busy || !selected}
+          onClick={() => setCorrecting(true)}
+        >
+          Correct season / episode
         </Button>
       </div>
+      <Dialog.Root open={correcting} onOpenChange={setCorrecting}>
+        <Dialog.Content maxWidth="680px">
+          <Dialog.Title>Correct season / episode</Dialog.Title>
+          <Dialog.Description>
+            Change only the selected file’s episode mapping. The other files
+            stay in this duplicate review.
+          </Dialog.Description>
+          {correcting && correctionFile && selected && (
+            <MatchReview
+              key={correctionFile.id}
+              file={correctionFile}
+              kind="series"
+              busy={busy}
+              setBusy={setBusy}
+              correctionOnly
+              initialChoice={{
+                id: group.media_id,
+                title: group.series_title,
+                year: group.series_year ?? null,
+              }}
+              initialEpisodes={(selected.episodes ?? []).map(
+                (episode) => episode.episode_id,
+              )}
+              initialSeason={selected.episodes[0]?.season}
+              done={() => {
+                setCorrecting(false);
+                reload();
+              }}
+            />
+          )}
+        </Dialog.Content>
+      </Dialog.Root>
     </article>
   );
 }
 function reviewQuery(hint: string) {
   return hint.replace(/[\s._\-–—]+$/u, "").trim();
 }
+type MatchChoice = Pick<MediaItem, "id" | "title" | "year">;
+
 export function MatchReview({
   file,
   kind,
   busy,
   setBusy,
   done,
+  correctionOnly = false,
+  initialChoice,
+  initialEpisodes = [],
+  initialSeason,
 }: {
   file: DiscoveredFile;
   kind: "movie" | "series";
   busy: boolean;
   setBusy: (busy: boolean) => void;
   done: () => void;
+  correctionOnly?: boolean;
+  initialChoice?: MatchChoice;
+  initialEpisodes?: number[];
+  initialSeason?: number;
 }) {
   const [query, setQuery] = useState(reviewQuery(file.hint));
   const [savedQuery, setSavedQuery] = useState(reviewQuery(file.hint));
   const catalog = useResource<{ items: MediaItem[] }>(
-    `/library/imports/catalog?kind=${kind}&query=${encodeURIComponent(savedQuery)}`,
+    correctionOnly
+      ? null
+      : `/library/imports/catalog?kind=${kind}&query=${encodeURIComponent(savedQuery)}`,
   );
   const provider = useResource<{
     configured: boolean;
     tvdb_configured?: boolean;
-  }>("/providers/tmdb");
+  }>(correctionOnly ? null : "/providers/tmdb");
   const [remote, setRemote] = useState<SearchResults>();
-  const [chosen, setChosen] = useState<MediaItem>();
-  const [episodes, setEpisodes] = useState<number[]>([]);
+  const [chosen, setChosen] = useState<MatchChoice | undefined>(initialChoice);
+  const [episodes, setEpisodes] = useState<number[]>(initialEpisodes);
   const [reviewed, setReviewed] = useState(false);
   const [error, setError] = useState("");
   // A parent may keep this component mounted while it points at another file.
@@ -1277,12 +1421,12 @@ export function MatchReview({
     setQuery(hint);
     setSavedQuery(hint);
     setRemote(undefined);
-    setChosen(undefined);
-    setEpisodes([]);
+    setChosen(initialChoice);
+    setEpisodes(initialEpisodes);
     setReviewed(false);
     setError("");
   }, [file.id, file.hint]);
-  function choose(item: MediaItem) {
+  function choose(item: MatchChoice) {
     setChosen(item);
     setEpisodes([]);
     setReviewed(false);
@@ -1353,130 +1497,136 @@ export function MatchReview({
         <code>{file.full_path}</code>
         <p>{bytes(file.size_bytes)} · The file stays here.</p>
       </div>
-      <label>
-        Title to look for{" "}
-        <TextField.Root
-          aria-label="Match title search"
-          value={query}
-          maxLength={200}
-          onChange={(e) => setQuery(e.target.value)}
-          disabled={busy}
-        />
-      </label>
-      <div className="rs-form-actions">
-        <Button
-          type="button"
-          variant="soft"
-          disabled={busy}
-          onClick={() => {
-            setSavedQuery(query);
-            setRemote(undefined);
-          }}
-        >
-          Find in catalog
-        </Button>
-        <Button
-          type="button"
-          variant="soft"
-          disabled={busy}
-          onClick={() => {
-            setQuery("");
-            setSavedQuery("");
-            setRemote(undefined);
-          }}
-        >
-          Browse catalog
-        </Button>
-        <Button
-          type="button"
-          variant="soft"
-          disabled={
-            busy ||
-            !query.trim() ||
-            !(
-              provider.data?.configured ||
-              (kind === "series" && provider.data?.tvdb_configured)
-            )
-          }
-          onClick={() => void searchRemote()}
-        >
-          {kind === "series" ? "Search TV providers" : "Search TMDb"}
-        </Button>
-      </div>
-      <RequestState
-        loading={catalog.loading}
-        error={catalog.error}
-        code={catalog.code}
-        retry={catalog.reload}
-      />
-      {!(
-        provider.data?.configured ||
-        (kind === "series" && provider.data?.tvdb_configured)
-      ) && (
-        <p className="rs-form-help">
-          Saved catalog titles work offline. Connect TMDb in Settings to add new
-          titles.
-        </p>
-      )}
-      <div className="import-catalog-results">
-        <h3>Already in your catalog</h3>
-        {catalog.data?.items.length ? (
-          catalog.data.items.map((item) => (
-            <div className="import-match-row" key={item.id}>
-              <div>
-                <strong>{item.title}</strong>
-                <span>
-                  {item.year ?? "Year unknown"} ·{" "}
-                  {item.status === "available"
-                    ? "Has registered media"
-                    : "In catalog"}
-                </span>
-              </div>
-              <Button
-                type="button"
-                variant={chosen?.id === item.id ? "solid" : "soft"}
-                disabled={busy}
-                onClick={() => choose(item)}
-              >
-                {chosen?.id === item.id ? "Selected" : "Choose title"}
-              </Button>
-            </div>
-          ))
-        ) : (
-          <p>
-            No catalog matches. Try a shorter title, browse the catalog or
-            search TMDb.
-          </p>
-        )}
-      </div>
-      {remote && (
-        <div className="import-catalog-results">
-          <h3>{kind === "series" ? "TV provider matches" : "TMDb matches"}</h3>
-          <p className="rs-form-help">
-            Adding a new title starts with monitoring paused. Registration
-            follows your existing subtitle preferences.
-          </p>
-          {remote.items.length ? (
-            remote.items.map((item) => (
-              <div className="import-match-row" key={item.tmdb_id}>
-                <div>
-                  <strong>{item.title}</strong>
-                  <span>{item.year ?? "Year unknown"}</span>
-                  <p>{item.overview}</p>
-                </div>
-                <Button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void add(item.tmdb_id)}
-                >
-                  Add & choose
-                </Button>
-              </div>
-            ))
-          ) : (
-            <p>No TMDb results. Try another title.</p>
+      {!correctionOnly && (
+        <>
+          <label>
+            Title to look for{" "}
+            <TextField.Root
+              aria-label="Match title search"
+              value={query}
+              maxLength={200}
+              onChange={(e) => setQuery(e.target.value)}
+              disabled={busy}
+            />
+          </label>
+          <div className="rs-form-actions">
+            <Button
+              type="button"
+              variant="soft"
+              disabled={busy}
+              onClick={() => {
+                setSavedQuery(query);
+                setRemote(undefined);
+              }}
+            >
+              Find in catalog
+            </Button>
+            <Button
+              type="button"
+              variant="soft"
+              disabled={busy}
+              onClick={() => {
+                setQuery("");
+                setSavedQuery("");
+                setRemote(undefined);
+              }}
+            >
+              Browse catalog
+            </Button>
+            <Button
+              type="button"
+              variant="soft"
+              disabled={
+                busy ||
+                !query.trim() ||
+                !(
+                  provider.data?.configured ||
+                  (kind === "series" && provider.data?.tvdb_configured)
+                )
+              }
+              onClick={() => void searchRemote()}
+            >
+              {kind === "series" ? "Search TV providers" : "Search TMDb"}
+            </Button>
+          </div>
+          <RequestState
+            loading={catalog.loading}
+            error={catalog.error}
+            code={catalog.code}
+            retry={catalog.reload}
+          />
+          {!(
+            provider.data?.configured ||
+            (kind === "series" && provider.data?.tvdb_configured)
+          ) && (
+            <p className="rs-form-help">
+              Saved catalog titles work offline. Connect TMDb in Settings to add
+              new titles.
+            </p>
           )}
-        </div>
+          <div className="import-catalog-results">
+            <h3>Already in your catalog</h3>
+            {catalog.data?.items.length ? (
+              catalog.data.items.map((item) => (
+                <div className="import-match-row" key={item.id}>
+                  <div>
+                    <strong>{item.title}</strong>
+                    <span>
+                      {item.year ?? "Year unknown"} ·{" "}
+                      {item.status === "available"
+                        ? "Has registered media"
+                        : "In catalog"}
+                    </span>
+                  </div>
+                  <Button
+                    type="button"
+                    variant={chosen?.id === item.id ? "solid" : "soft"}
+                    disabled={busy}
+                    onClick={() => choose(item)}
+                  >
+                    {chosen?.id === item.id ? "Selected" : "Choose title"}
+                  </Button>
+                </div>
+              ))
+            ) : (
+              <p>
+                No catalog matches. Try a shorter title, browse the catalog or
+                search TMDb.
+              </p>
+            )}
+          </div>
+          {remote && (
+            <div className="import-catalog-results">
+              <h3>
+                {kind === "series" ? "TV provider matches" : "TMDb matches"}
+              </h3>
+              <p className="rs-form-help">
+                Adding a new title starts with monitoring paused. Registration
+                follows your existing subtitle preferences.
+              </p>
+              {remote.items.length ? (
+                remote.items.map((item) => (
+                  <div className="import-match-row" key={item.tmdb_id}>
+                    <div>
+                      <strong>{item.title}</strong>
+                      <span>{item.year ?? "Year unknown"}</span>
+                      <p>{item.overview}</p>
+                    </div>
+                    <Button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void add(item.tmdb_id)}
+                    >
+                      Add & choose
+                    </Button>
+                  </div>
+                ))
+              ) : (
+                <p>No TMDb results. Try another title.</p>
+              )}
+            </div>
+          )}
+        </>
       )}
       {chosen && (
         <section className="import-confirmation">
@@ -1488,6 +1638,7 @@ export function MatchReview({
               key={chosen.id}
               id={chosen.id}
               selected={episodes}
+              initialSeason={initialSeason}
               change={(ids) => {
                 setEpisodes(ids);
                 setReviewed(false);
@@ -1502,13 +1653,14 @@ export function MatchReview({
               disabled={busy}
               onChange={(e) => setReviewed(e.target.checked)}
             />
-            I checked that this file belongs to this{" "}
-            {kind === "movie" ? "movie" : "show and selected episodes"}.
+            {correctionOnly
+              ? "I checked this file’s season and episode mapping."
+              : `I checked that this file belongs to this ${kind === "movie" ? "movie" : "show and selected episodes"}.`}
           </label>
           <p className="rs-form-help">
-            ReelScarey will read the video, verify its checksum and inspect it
-            with FFprobe. Changed files, existing registrations and conflicting
-            downloads are refused. Files are never moved, renamed or replaced.
+            {correctionOnly
+              ? "The corrected mapping is verified before registration. This file stays in place and nothing is deleted."
+              : "ReelScarey will read the video, verify its checksum and inspect it with FFprobe. Changed files, existing registrations and conflicting downloads are refused. Files are never moved, renamed or replaced."}
           </p>
         </section>
       )}
@@ -1527,7 +1679,11 @@ export function MatchReview({
             (kind === "series" && !episodes.length)
           }
         >
-          {busy ? "Working…" : "Verify & add in place"}
+          {busy
+            ? "Working…"
+            : correctionOnly
+              ? "Save episode mapping"
+              : "Verify & add in place"}
         </Button>
         <Dialog.Close>
           <Button type="button" variant="soft" disabled={busy}>
@@ -1543,16 +1699,18 @@ function EpisodePicker({
   selected,
   change,
   busy,
+  initialSeason,
 }: {
   id: number;
   selected: number[];
   change: (ids: number[]) => void;
   busy: boolean;
+  initialSeason?: number;
 }) {
   const resource = useResource<TVSeries>(`/library/series/${id}`);
   const [fresh, setFresh] = useState<TVSeries>();
   const show = fresh ?? resource.data;
-  const [number, setNumber] = useState<number>();
+  const [number, setNumber] = useState<number | undefined>(initialSeason);
   const season =
     number ??
     show?.seasons.find((s) => s.number === 1)?.number ??

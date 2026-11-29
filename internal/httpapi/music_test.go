@@ -114,6 +114,15 @@ func (f *fakeMusic) ArtistTracks(context.Context, int64, int, int) (music.Artist
 func (f *fakeMusic) ListAlbums(context.Context, string, int, int) (music.AlbumPage, error) {
 	return music.AlbumPage{Items: []music.Album{}, Page: 1, Limit: 48}, f.err
 }
+func (f *fakeMusic) ListArtistAliases(context.Context) ([]music.ArtistAlias, error) {
+	return []music.ArtistAlias{}, f.err
+}
+func (f *fakeMusic) SaveArtistAlias(_ context.Context, alias, canonical, source string) (music.ArtistAlias, error) {
+	return music.ArtistAlias{ID: 1, Alias: alias, Canonical: canonical, Source: source}, f.err
+}
+func (f *fakeMusic) DeleteArtistAlias(context.Context, int64) (bool, error) {
+	return true, f.err
+}
 func (f *fakeMusic) ListTracks(context.Context, string, int, int) (music.ArtistTrackPage, error) {
 	return music.ArtistTrackPage{Items: []music.ArtistTrack{}, Page: 1, Limit: 100}, f.err
 }

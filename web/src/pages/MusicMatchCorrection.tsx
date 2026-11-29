@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useState, type FormEvent } from "react";
 import { Button, TextField } from "@radix-ui/themes";
 import { api, messageFor, type MusicScanFile, type MusicTrack } from "../api";
 import { Alert, FormGroup, Modal, Table } from "../ui";
@@ -57,11 +57,13 @@ function unique<T>(values: T[]) {
 export function MusicMatchCorrection({
   scanID,
   files,
+  initialQuery,
   onClose,
   onSaved,
 }: {
   scanID: number;
   files: MusicScanFile[];
+  initialQuery?: string;
   onClose: () => void;
   onSaved: (matched: number) => void;
 }) {
@@ -73,7 +75,10 @@ export function MusicMatchCorrection({
   );
   const [album, setAlbum] = useState(first.tag_album || "");
   const [query, setQuery] = useState(
-    first.tag_album || first.tag_musicbrainz_release_group || "",
+    initialQuery ||
+      first.tag_album ||
+      first.tag_musicbrainz_release_group ||
+      "",
   );
   const [results, setResults] = useState<AlbumCandidate[] | null>(null);
   const [complete, setComplete] = useState(true);
@@ -212,6 +217,13 @@ export function MusicMatchCorrection({
       setBusy(false);
     }
   }
+
+  // Open the picker with candidates already listed instead of making the user
+  // retype the album they just saw on the review row.
+  useEffect(() => {
+    if (query.trim()) void lookUp(query);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   async function save() {
     if (!canSave || busy) return;

@@ -140,6 +140,19 @@ export function MusicLibrary() {
   );
 
   useEffect(() => setInput(query), [query]);
+  // Filter as the user types: wait for a short pause, then update the URL.
+  useEffect(() => {
+    const trimmed = input.trim();
+    if (trimmed === query) return;
+    const timer = window.setTimeout(() => {
+      const next = new URLSearchParams(params);
+      if (trimmed) next.set("query", trimmed);
+      else next.delete("query");
+      next.delete("page");
+      setParams(next);
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [input, query, params, setParams]);
   useEffect(() => setSelected([]), [view, page, query, artistsCapped]);
 
   function change(key: string, value: string) {

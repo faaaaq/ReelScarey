@@ -139,13 +139,13 @@ func (s *Service) ReattachFile(ctx context.Context, in ReattachRequest) (organiz
 				return organization.Plan{}, problem("invalid_mapping", "One file can cover consecutive episodes from one season, up to 20 episodes.")
 			}
 		}
-		if e = existingTargetFree(ctx, tx, in.MediaID, "series", targets); e != nil {
+		if e = existingTargetFree(ctx, tx, in.MediaID, "series", targets, false); e != nil {
 			return organization.Plan{}, e
 		}
 	} else if len(in.Episodes) != 0 {
 		return organization.Plan{}, problem("invalid_mapping", "A movie file cannot be mapped to episodes.")
 	}
-	if e = existingTargetFree(ctx, tx, in.MediaID, "movie", nil); e != nil && in.Kind == "movie" {
+	if e = existingTargetFree(ctx, tx, in.MediaID, "movie", nil, false); e != nil && in.Kind == "movie" {
 		return organization.Plan{}, e
 	}
 	var movieID, seriesID any

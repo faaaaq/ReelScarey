@@ -224,6 +224,151 @@ function ProfileEditor({
   );
 }
 
+type ArtistAlias = {
+  id: number;
+  alias: string;
+  canonical: string;
+  source: string;
+};
+
+/**
+ * Owner-maintained alias pairs. They extend the reviewed groups in code so a
+ * local spelling matches the catalog artist without a provider round trip.
+ */
+function ArtistAliases() {
+  const aliases = useResource<{ items: ArtistAlias[] }>(
+    "/library/music/aliases",
+  );
+  const aliasItems = aliases.data?.items ?? [];
+  const [alias, setAlias] = useState("");
+  const [canonical, setCanonical] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    if (busy || !alias.trim() || !canonical.trim()) return;
+    setBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      await api("/library/music/aliases", {
+        method: "POST",
+        body: JSON.stringify({
+          alias: alias.trim(),
+          canonical: canonical.trim(),
+        }),
+      });
+      setAlias("");
+      setCanonical("");
+      setMessage("Alias saved.");
+      aliases.reload();
+    } catch (err) {
+      setError(messageFor(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove(id: number) {
+    setBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      await api(`/library/music/aliases/${id}`, { method: "DELETE" });
+      aliases.reload();
+    } catch (err) {
+      setError(messageFor(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <FieldSet
+      legend="Artist aliases"
+      headingLevel={3}
+      description="Match a local spelling to the catalog artist name. Aliases are used when a scan looks up an artist by name."
+    >
+      <form onSubmit={save} className="mus-overrides">
+        <TextField.Root
+          aria-label="Alias"
+          placeholder="Local spelling"
+          maxLength={200}
+          value={alias}
+          onChange={(e) => setAlias(e.target.value)}
+        />
+        <TextField.Root
+          aria-label="Catalog artist"
+          placeholder="Catalog artist"
+          maxLength={200}
+          value={canonical}
+          onChange={(e) => setCanonical(e.target.value)}
+        />
+        <Button
+          type="submit"
+          variant="soft"
+          disabled={busy || !alias.trim() || !canonical.trim()}
+        >
+          Add alias
+        </Button>
+      </form>
+      {error && (
+        <Alert kind="danger" title="Alias not saved">
+          {error}
+        </Alert>
+      )}
+      {message && (
+        <Alert kind="success" title="Aliases">
+          {message}
+        </Alert>
+      )}
+      <RequestState
+        loading={aliases.loading}
+        error={aliases.error}
+        code={aliases.code}
+        retry={aliases.reload}
+      />
+      {aliases.data && aliasItems.length === 0 && (
+        <p className="rs-muted">No aliases saved yet.</p>
+      )}
+      {aliasItems.length > 0 && (
+        <Table label="Saved artist aliases">
+          <thead>
+            <tr>
+              <th scope="col">Alias</th>
+              <th scope="col">Catalog artist</th>
+              <th scope="col">Source</th>
+              <th scope="col" />
+            </tr>
+          </thead>
+          <tbody>
+            {aliasItems.map((row) => (
+              <tr key={row.id}>
+                <td>{row.alias}</td>
+                <td>{row.canonical}</td>
+                <td>{row.source}</td>
+                <td>
+                  <Button
+                    size="1"
+                    variant="soft"
+                    color="red"
+                    disabled={busy}
+                    onClick={() => remove(row.id)}
+                  >
+                    Remove
+                  </Button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </Table>
+      )}
+    </FieldSet>
+  );
+}
+
 export function MusicSettings() {
   const prefs = useResource<MusicPreferences>("/library/music/preferences");
   const profiles = useMusicProfiles();
@@ -616,6 +761,8 @@ export function MusicSettings() {
           onQualityChange={setTidalQuality}
           onSave={() => savePreferences()}
         />
+
+        <ArtistAliases />
 
         <FieldSet legend="Where these settings apply" headingLevel={3}>
           {" "}

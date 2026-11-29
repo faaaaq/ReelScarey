@@ -17,6 +17,7 @@ import {
   PageBody,
   PageToolbar,
   ProgressBar,
+  Modal,
   Table,
   ToolbarButton,
   ToolbarSection,
@@ -32,6 +33,8 @@ import {
   type ConversionJobPage,
   type MusicEditJob,
   type MusicEditJobList,
+  type MusicAlbum,
+  type MusicAlbumPage,
   type MusicEditPlan,
   type MusicFilePage,
   type OptimizationPreview,
@@ -134,6 +137,94 @@ function hasAlbumSelection(overrides: EditOverrideInput) {
   return "album_id" in editOverrideFields(overrides);
 }
 
+/**
+ * Searches the saved catalog and fills the album ID field, so a correction
+ * does not depend on knowing the numeric ID.
+ */
+function AlbumPicker({
+  open,
+  onOpenChange,
+  onPick,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onPick: (album: MusicAlbum) => void;
+}) {
+  const [term, setTerm] = useState("");
+  const [query, setQuery] = useState("");
+  useEffect(() => {
+    const timer = window.setTimeout(() => setQuery(term.trim()), 300);
+    return () => window.clearTimeout(timer);
+  }, [term]);
+  const results = useResource<MusicAlbumPage>(
+    open
+      ? `/library/music/albums?limit=20${query ? `&query=${encodeURIComponent(query)}` : ""}`
+      : null,
+  );
+  return (
+    <Modal
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Find an album"
+      description="Search the saved catalog and pick the album these files belong to."
+    >
+      <TextField.Root
+        aria-label="Search saved albums"
+        placeholder="Album or artist"
+        maxLength={200}
+        value={term}
+        onChange={(e) => setTerm(e.target.value)}
+      >
+        <TextField.Slot>
+          <Search size={15} aria-hidden="true" />
+        </TextField.Slot>
+      </TextField.Root>
+      <RequestState
+        loading={results.loading}
+        error={results.error}
+        code={results.code}
+        retry={results.reload}
+      />
+      {results.data && results.data.items.length === 0 && (
+        <p className="rs-muted">No saved album matches that search.</p>
+      )}
+      {results.data && results.data.items.length > 0 && (
+        <Table label="Saved albums matching the search">
+          <thead>
+            <tr>
+              <th scope="col">Album</th>
+              <th scope="col">Artist</th>
+              <th scope="col">Year</th>
+              <th scope="col" />
+            </tr>
+          </thead>
+          <tbody>
+            {results.data.items.map((album) => (
+              <tr key={album.id}>
+                <td>{album.title}</td>
+                <td>{album.artist_name ?? ""}</td>
+                <td>{album.year ?? ""}</td>
+                <td>
+                  <Button
+                    size="1"
+                    variant="soft"
+                    onClick={() => {
+                      onPick(album);
+                      onOpenChange(false);
+                    }}
+                  >
+                    Use album
+                  </Button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </Table>
+      )}
+    </Modal>
+  );
+}
+
 export function MusicOrganize() {
   const [page, setPage] = useState(1);
   const files = useResource<MusicFilePage>(`/library/music/files?page=${page}`);
@@ -141,6 +232,8 @@ export function MusicOrganize() {
   const [selected, setSelected] = useState<number[]>([]);
   const [filter, setFilter] = useState("");
   const [overrides, setOverrides] = useState<EditOverrideInput>(emptyOverrides);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickedAlbum, setPickedAlbum] = useState<MusicAlbum | null>(null);
   const [plan, setPlan] = useState<MusicEditPlan | null>(null);
   const [planBody, setPlanBody] = useState<Record<string, unknown> | null>(
     null,
@@ -448,6 +541,13 @@ export function MusicOrganize() {
                 setOverrides({ ...overrides, albumID: e.target.value })
               }
             />
+            <Button
+              type="button"
+              variant="soft"
+              onClick={() => setPickerOpen(true)}
+            >
+              Find album
+            </Button>
             <TextField.Root
               aria-label="Corrected year"
               placeholder="Year"
@@ -458,6 +558,23 @@ export function MusicOrganize() {
               }
             />
           </div>
+          {pickedAlbum && (
+            <p className="rs-muted">
+              Album {pickedAlbum.id}: {pickedAlbum.title}
+              {pickedAlbum.artist_name ? ` · ${pickedAlbum.artist_name}` : ""}
+            </p>
+          )}
+          <AlbumPicker
+            open={pickerOpen}
+            onOpenChange={setPickerOpen}
+            onPick={(album) => {
+              setPickedAlbum(album);
+              setOverrides({
+                ...overrides,
+                albumID: album.id ? String(album.id) : "",
+              });
+            }}
+          />
         </FieldSet>
         <RequestState
           loading={files.loading}

@@ -23,7 +23,7 @@ func TestExistingMovieRegistrationRespectsYouTubeReservation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = existingTargetFree(ctx, tx, 1, "movie", nil); err == nil {
+	if err = existingTargetFree(ctx, tx, 1, "movie", nil, false); err == nil {
 		tx.Rollback()
 		t.Fatal("accepted an active YouTube reservation")
 	}
@@ -36,7 +36,7 @@ func TestExistingMovieRegistrationRespectsYouTubeReservation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	if err = existingTargetFree(ctx, tx, 1, "movie", nil); err != nil {
+	if err = existingTargetFree(ctx, tx, 1, "movie", nil, false); err != nil {
 		t.Fatalf("cancelled reservation blocked target: %v", err)
 	}
 }

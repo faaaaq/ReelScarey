@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // Evidence-based recording matching. This is the provider step that resolves
@@ -287,9 +288,20 @@ func (s *Service) rememberAmbiguousFiles(files []ScanFile) {
 	if s.ambiguousFiles == nil {
 		s.ambiguousFiles = map[int64]bool{}
 	}
+	ids := make([]any, 0, len(files))
 	for _, file := range files {
 		s.ambiguousFiles[file.ID] = true
+		ids = append(ids, file.ID)
 	}
+	if len(ids) == 0 {
+		return
+	}
+	// Persist the flag so a restart keeps the file in the reviewed flow instead
+	// of letting the weaker local fallback guess an identity.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
+	_, _ = s.store.db.ExecContext(ctx, `UPDATE music_scan_files SET ambiguous=1 WHERE id IN (`+placeholders+`)`, ids...)
 }
 
 // isAmbiguousFile reports whether provider evidence could not safely identify

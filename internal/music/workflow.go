@@ -313,6 +313,15 @@ func (s *Service) runMatchWorkflow(ctx context.Context, scan Scan, owner string)
 	base := context.WithoutCancel(ctx)
 	s.recoveredArtists = map[int64]string{}
 	s.ambiguousFiles = map[int64]bool{}
+	if rows, err := s.store.db.QueryContext(base, `SELECT id FROM music_scan_files WHERE scan_id=? AND ambiguous=1`, id); err == nil {
+		for rows.Next() {
+			var fileID int64
+			if rows.Scan(&fileID) == nil {
+				s.ambiguousFiles[fileID] = true
+			}
+		}
+		rows.Close()
+	}
 	total, err := s.unresolvedCount(base, id)
 	if err != nil {
 		return err

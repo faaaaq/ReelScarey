@@ -2,6 +2,7 @@ package transfer
 
 import (
 	"context"
+	"os"
 	"strings"
 	"testing"
 
@@ -79,7 +80,7 @@ func TestAutomaticDuplicateEpisodeVariantsBecomeExplicitGroup(t *testing.T) {
 	}
 
 	keep := first.Files[0]
-	skipped, err := f.s.ResolveDuplicate(ctx, scan.ID, DuplicateResolution{Key: first.Key, KeepFileID: keep.ID, Reviewed: true})
+	skipped, err := f.s.ResolveDuplicate(ctx, scan.ID, DuplicateResolution{Key: first.Key, KeepFileID: keep.ID, Action: DuplicateDeleteOthers, Reviewed: true})
 	if err != nil || skipped != 1 {
 		t.Fatal("duplicate group was not resolved", skipped, err)
 	}
@@ -103,8 +104,17 @@ func TestAutomaticDuplicateEpisodeVariantsBecomeExplicitGroup(t *testing.T) {
 	if err = f.db.QueryRow(`SELECT COUNT(*) FROM episode_files`).Scan(&episodes); err != nil || episodes != 1 {
 		t.Fatal("episode was registered twice", episodes, err)
 	}
-	if err = f.db.QueryRow(`SELECT COUNT(*) FROM library_scan_files WHERE state='skipped' AND message LIKE '%duplicate variant%'`).Scan(&skippedFiles); err != nil || skippedFiles != 1 {
-		t.Fatal("duplicate variant was not clearly skipped", skippedFiles, err)
+	if err = f.db.QueryRow(`SELECT COUNT(*) FROM library_scan_files WHERE state='skipped' AND message LIKE 'Permanently deleted after duplicate review%' AND deletion_pending=0`).Scan(&skippedFiles); err != nil || skippedFiles != 1 {
+		t.Fatal("duplicate deletion was not finalized", skippedFiles, err)
+	}
+	for _, candidate := range first.Files {
+		_, statErr := os.Stat(candidate.FullPath)
+		if candidate.ID == keep.ID && statErr != nil {
+			t.Fatal("selected duplicate was deleted", statErr)
+		}
+		if candidate.ID != keep.ID && !os.IsNotExist(statErr) {
+			t.Fatal("unselected duplicate still exists", candidate.FullPath, statErr)
+		}
 	}
 	var path string
 	if err = f.db.QueryRow(`SELECT relative_path FROM media_files`).Scan(&path); err != nil || !strings.HasSuffix(path, ".mkv") {
@@ -150,7 +160,7 @@ func TestDuplicateGroupRefusesToSkipVariantsWithAdditionalEpisodes(t *testing.T)
 	if strings.Contains(single.Path, "S02E01-E02") {
 		single = group.Files[1]
 	}
-	if _, err = f.s.ResolveDuplicate(ctx, scan.ID, DuplicateResolution{Key: group.Key, KeepFileID: single.ID, Reviewed: true}); err == nil {
+	if _, err = f.s.ResolveDuplicate(ctx, scan.ID, DuplicateResolution{Key: group.Key, KeepFileID: single.ID, Action: DuplicateDeleteOthers, Reviewed: true}); err == nil {
 		t.Fatal("a variant covering another episode was skipped")
 	}
 	still, err := f.s.DuplicateGroups(ctx, scan.ID)

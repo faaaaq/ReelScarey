@@ -35,6 +35,7 @@ import { hasAccess, type Session } from "./api";
 import { childActive, navigation, pageTitle, type Place } from "./navigation";
 import { YouTubeReviewBadge } from "./pages/youtube/ReviewBadge";
 import { MediaWorkBanner } from "./components/MediaWorkBanner";
+import { MusicLayout } from "./components/MusicLayout";
 import { Alert, EmptyState, LoadingIndicator, PageBody } from "./ui";
 
 const Dashboard = lazy(() =>
@@ -677,16 +678,18 @@ function AppShell() {
               <Route path="/media-servers" element={<MediaServers />} />
               <Route path="/language-profiles" element={<LanguageProfiles />} />
               <Route path="/series/:id" element={<Series />} />
-              <Route path="/music" element={<Music />} />
-              <Route path="/music/player" element={<MusicFullPlayer />} />
-              <Route path="/music/artists/:id" element={<MusicArtist />} />
-              <Route path="/music/albums/:id" element={<MusicAlbum />} />
-              <Route path="/music/import" element={<MusicImport />} />
-              <Route path="/music/server" element={<MusicServer />} />
-              <Route path="/music/discover" element={<MusicDiscover />} />
-              <Route path="/music/organize" element={<MusicOrganize />} />
-              <Route path="/music/wanted" element={<MusicWanted />} />
-              <Route path="/music/settings" element={<MusicSettings />} />
+              <Route path="/music" element={<MusicLayout />}>
+                <Route index element={<Music />} />
+                <Route path="player" element={<MusicFullPlayer />} />
+                <Route path="artists/:id" element={<MusicArtist />} />
+                <Route path="albums/:id" element={<MusicAlbum />} />
+                <Route path="import" element={<MusicImport />} />
+                <Route path="server" element={<MusicServer />} />
+                <Route path="discover" element={<MusicDiscover />} />
+                <Route path="organize" element={<MusicOrganize />} />
+                <Route path="wanted" element={<MusicWanted />} />
+                <Route path="settings" element={<MusicSettings />} />
+              </Route>
               <Route path="/search" element={<MovieSearch />} />
               <Route path="/releases" element={<Releases />} />
               <Route

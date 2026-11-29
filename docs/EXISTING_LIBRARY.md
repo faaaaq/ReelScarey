@@ -119,15 +119,41 @@ When more than one discovered file resolves to the same canonical episode, none
 is queued automatically. The files are stored as one duplicate group and every
 variant stays in review; the app never picks a version for you. The Library
 Import page lists each group with its show, canonical season/episode and every
-claiming file (for example an MKV and an MP4 of the same release). Choose one
-file, confirm the explicit choice and queue it for ordinary verification and
-registration. The other variants are marked skipped with a message naming the
-chosen file: they stay unregistered and are never attached to that episode.
-Only one file can be registered for an episode.
+claiming file (for example an MKV and an MP4 of the same release). Duplicate
+candidates are excluded from generic individual/bulk matching and do not link to
+the registered-file organization workflow. The group offers exactly three
+mapping decisions:
 
-A variant that claims an episode outside the chosen file's target set is
-refused and stays in review, because skipping it could discard the only source
-for that episode. Groups are keyed by canonical episode ID, so files for
+* **Keep selected & delete others** selects one file for ordinary verification
+  and registration. A confirmation names every other full path and explicitly
+  approves permanent deletion. The unselected files are not merely skipped:
+  their source identity, size, modification time and stable file ID are
+  rechecked, then each file is staged beside itself and permanently removed.
+  Deletion does not become eligible until the selected file has successfully
+  registered. If that keeper fails verification, every other candidate returns
+  to review with its bytes untouched. The durable pending/staged journal resumes
+  after a restart, including a crash between staging and journaling. A changed
+  or newly registered path fails closed. **Cancel deletion** restores an
+  identity-matched staged file and returns it to review; if a source changed or
+  both paths exist, cancellation preserves the unexpected copy for manual
+  review instead of leaving an unrecoverable journal. The selected file is
+  preserved.
+* **Keep all as versions** queues every candidate with an explicit version
+  permission. Nothing is deleted. Once verified, distinct media files can share
+  one canonical episode; the episode/file pair remains unique. The season list
+  shows one episode and uses the earliest registered file as its primary file,
+  while the title's Files section and duplicate review retain every version.
+  Ordinary imports, downloads, re-attachment and YouTube replacement continue
+  to refuse to invent an extra version implicitly.
+* **Correct season / episode** opens only the selected file's already identified
+  show, current season and canonical episode choices. It does not open the
+  generic title/provider search. Saving queues that file with the corrected
+  mapping; other candidates stay in duplicate review. If one candidate remains,
+  it can be registered or corrected from the same panel.
+
+Deletion is refused when another candidate covers an episode outside the chosen
+file's target set; correct that mapping first rather than discarding the only
+source for an episode. Groups are keyed by canonical episode ID, so files for
 genuinely different episodes or seasons are not merged merely because their
 episode titles are similar. Reviewing up to 100 groups is supported per request;
 a truncated overview says more groups remain. Restarting or re-running automatic
@@ -195,7 +221,9 @@ atomic in-place registration. The registration uses the existing path and no
 download, release or Activity job is fabricated. The queued item appears on
 the Library Import page like any review row, where it can be retried or
 skipped after a reported problem. Multiple files for the same movie remain
-separate versions; the same episode cannot be claimed twice. The worker then
+separate versions. Ordinary review refuses an occupied episode; only the
+explicit duplicate **Keep all as versions** decision can attach another file to
+that episode. The worker then
 queues the matched title for supported containers. A verified rewrite publishes
 at the same library path and keeps any download-client link on the original bytes.
 

@@ -84,8 +84,8 @@ func TestBackupRestorePreservesAccountEncryptedProvidersAndPreferences(t *testin
 	if e != nil {
 		t.Fatal(e)
 	}
-	// The schema version tracks the latest migration (118).
-	if m.Schema != 118 || len(m.Files) != 2 {
+	// The schema version tracks the latest migration (120).
+	if m.Schema != 120 || len(m.Files) != 2 {
 		t.Fatal(m)
 	}
 	if _, e = Verify(ctx, backup); e != nil {

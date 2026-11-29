@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/faaaaq/ReelScarey/internal/organization"
 )
 
 // RemoveEpisodeFile is the reviewed per-episode removal. With deleteFile it
@@ -21,6 +23,7 @@ import (
 // replacement still depends on is refused. The download folder (seeding
 // source) is never touched.
 func (s *Service) RemoveEpisodeFile(ctx context.Context, seriesID, revision, episodeID int64, deleteFile bool) error {
+	defer organization.ReadMedia()()
 	if revision < 1 || episodeID < 1 {
 		return problem("invalid_selection", "Reload this show and try again.")
 	}
@@ -40,6 +43,13 @@ func (s *Service) RemoveEpisodeFile(ctx context.Context, seriesID, revision, epi
 			return problem("not_found", "This show is not in the saved library.")
 		}
 		return e
+	}
+	var versions int
+	if e = tx.QueryRowContext(ctx, `SELECT COUNT(DISTINCT media_file_id) FROM episode_files WHERE episode_id=?`, episodeID).Scan(&versions); e != nil {
+		return e
+	}
+	if versions > 1 {
+		return problem("multiple_versions", "This episode has several file versions. Choose the exact file to remove from the title's Files section.")
 	}
 	e = tx.QueryRowContext(ctx, `SELECT mf.id,mf.relative_path,mf.origin,
 		(SELECT COUNT(*) FROM episode_files x WHERE x.media_file_id=mf.id)

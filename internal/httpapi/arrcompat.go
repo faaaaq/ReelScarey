@@ -413,7 +413,7 @@ func (s *Server) compatSeries(ctx context.Context, w http.ResponseWriter) {
 func (s *Server) compatSeasons(ctx context.Context, seriesID int64) ([]compatSeason, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT s.id,s.number,s.monitored,s.episode_count,
 		(SELECT COUNT(*) FROM episodes e WHERE e.season_id=s.id),
-		(SELECT COUNT(*) FROM episodes e JOIN episode_files ef ON ef.episode_id=e.id WHERE e.season_id=s.id)
+		(SELECT COUNT(*) FROM episodes e WHERE e.season_id=s.id AND EXISTS(SELECT 1 FROM episode_files ef WHERE ef.episode_id=e.id))
 		FROM seasons s WHERE s.series_id=? ORDER BY s.number`, seriesID)
 	if err != nil {
 		return nil, err

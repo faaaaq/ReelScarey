@@ -392,7 +392,7 @@ export function FilesSection({
             <thead>
               <tr>
                 <th scope="col">File</th>
-                <th scope="col">{movie ? "Version" : "Episodes"}</th>
+                <th scope="col">{movie ? "Version" : "Episodes / version"}</th>
                 <th scope="col" className="is-numeric">
                   Size
                 </th>
@@ -431,7 +431,12 @@ export function FilesSection({
                           )}
                         </>
                       ) : (
-                        file.episodes || "—"
+                        <div className="rs-stack">
+                          <span>{file.episodes || "—"}</span>
+                          <Label kind="default">
+                            {file.version_label || "Episode version"}
+                          </Label>
+                        </div>
                       )}
                     </td>
                     <td className="is-numeric">

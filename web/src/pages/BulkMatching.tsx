@@ -57,7 +57,12 @@ export function BulkMatching({
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [notice, setNotice] = useState("");
-  const eligible = files.filter((v) => ["review", "blocked"].includes(v.state)),
+  const eligible = files.filter(
+      (v) =>
+        ["review", "blocked"].includes(v.state) &&
+        !v.duplicate &&
+        !v.deletion_pending,
+    ),
     base = `/library/imports/${scanID}/matches`;
   async function perform(task: () => Promise<void>) {
     setBusy(true);
@@ -113,6 +118,7 @@ export function BulkMatching({
       );
     });
   }
+  if (!eligible.length) return null;
   return (
     <section
       className={open ? "panel system-panel" : "scan-bulk-bar"}

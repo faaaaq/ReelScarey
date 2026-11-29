@@ -31,7 +31,9 @@ type DuplicateFile struct {
 
 type DuplicateGroup struct {
 	Key         string          `json:"key"`
+	MediaID     int64           `json:"media_id"`
 	SeriesTitle string          `json:"series_title"`
+	SeriesYear  *int            `json:"series_year"`
 	Episode     TVTarget        `json:"episode"`
 	Files       []DuplicateFile `json:"files"`
 }
@@ -44,8 +46,16 @@ type DuplicateGroupPage struct {
 type DuplicateResolution struct {
 	Key        string `json:"key"`
 	KeepFileID string `json:"keep_file_id"`
-	Reviewed   bool   `json:"reviewed"`
+	// Action is required so an older client can never turn a non-destructive
+	// skip request into a permanent deletion after upgrading.
+	Action   string `json:"action"`
+	Reviewed bool   `json:"reviewed"`
 }
+
+const (
+	DuplicateDeleteOthers = "delete_others"
+	DuplicateKeepVersions = "keep_versions"
+)
 
 func duplicateEpisodeID(key string) (int64, bool) {
 	raw, found := strings.CutPrefix(key, "episode:")
@@ -118,10 +128,9 @@ func (s *Service) DuplicateGroups(ctx context.Context, scanID string) (Duplicate
 	}
 	rows.Close()
 	keys := make([]string, 0, len(groups))
-	for key, files := range groups {
-		if len(files) < 2 {
-			continue
-		}
+	for key := range groups {
+		// A corrected file leaves one remaining candidate. Keep that candidate
+		// visible here instead of dropping it back into the generic match flow.
 		keys = append(keys, key)
 	}
 	sort.Slice(keys, func(i, j int) bool {
@@ -155,20 +164,19 @@ func (s *Service) DuplicateGroups(ctx context.Context, scanID string) (Duplicate
 func (s *Service) duplicateGroup(ctx context.Context, key string, files []DuplicateFile) (DuplicateGroup, error) {
 	id, _ := duplicateEpisodeID(key)
 	group := DuplicateGroup{Key: key, Files: files}
-	err := s.db.QueryRowContext(ctx, `SELECT e.id,e.tmdb_id,s.number,e.number,e.title,m.title FROM episodes e JOIN seasons s ON s.id=e.season_id JOIN media_items m ON m.id=s.series_id WHERE e.id=?`, id).Scan(&group.Episode.EpisodeID, &group.Episode.TMDbID, &group.Episode.Season, &group.Episode.Number, &group.Episode.Title, &group.SeriesTitle)
+	err := s.db.QueryRowContext(ctx, `SELECT e.id,e.tmdb_id,s.number,e.number,e.title,m.id,m.title,m.year FROM episodes e JOIN seasons s ON s.id=e.season_id JOIN media_items m ON m.id=s.series_id WHERE e.id=?`, id).Scan(&group.Episode.EpisodeID, &group.Episode.TMDbID, &group.Episode.Season, &group.Episode.Number, &group.Episode.Title, &group.MediaID, &group.SeriesTitle, &group.SeriesYear)
 	return group, err
 }
 
-// ResolveDuplicate records an explicit owner choice for one duplicate episode
-// group. The chosen file continues through ordinary verification/registration;
-// the other variants remain unregistered and are marked skipped. A variant that
-// claims an episode outside the chosen file's target set is refused, because it
-// may be the only source for that episode.
+// ResolveDuplicate applies one explicit owner decision. delete_others keeps
+// the selected file and journals permanent deletion for every other candidate;
+// keep_versions queues every candidate as an episode version. Neither action
+// silently skips a file or opens the unrelated registered-file replacement UI.
 func (s *Service) ResolveDuplicate(ctx context.Context, scanID string, in DuplicateResolution) (int, error) {
 	defer organization.ReadMedia()()
 	episodeID, ok := duplicateEpisodeID(in.Key)
-	if !ok || !in.Reviewed || len(in.KeepFileID) != 32 {
-		return 0, problem("review_required", "Choose one file to register for this episode and confirm the review.")
+	if !ok || !in.Reviewed || len(in.KeepFileID) != 32 || (in.Action != DuplicateDeleteOthers && in.Action != DuplicateKeepVersions) {
+		return 0, problem("review_required", "Choose permanent deletion or keeping all versions, then confirm the duplicate review.")
 	}
 	if e := organization.EnsureMediaAvailable(ctx, s.db); e != nil {
 		return 0, e
@@ -189,10 +197,10 @@ func (s *Service) ResolveDuplicate(ctx context.Context, scanID string, in Duplic
 		return 0, e
 	}
 	if active > 0 {
-		return 0, problem("scan_busy", "Wait for automatic matching to finish before resolving duplicate variants.")
+		return 0, problem("scan_busy", "Wait for automatic matching to finish before resolving duplicates.")
 	}
 	var raw string
-	e = tx.QueryRowContext(ctx, `SELECT c.payload FROM library_match_candidates c JOIN library_scan_files f ON f.id=c.file_id WHERE c.file_id=? AND c.scan_id=? AND c.state='review' AND f.state='review'`, in.KeepFileID, scanID).Scan(&raw)
+	e = tx.QueryRowContext(ctx, `SELECT c.payload FROM library_match_candidates c JOIN library_scan_files f ON f.id=c.file_id WHERE c.file_id=? AND c.scan_id=? AND c.state='review' AND f.state='review' AND f.deletion_pending=0`, in.KeepFileID, scanID).Scan(&raw)
 	if errors.Is(e, sql.ErrNoRows) {
 		return 0, problem("scan_busy", "This duplicate review changed. Reload the scan.")
 	}
@@ -214,11 +222,11 @@ func (s *Service) ResolveDuplicate(ctx context.Context, scanID string, in Duplic
 		return 0, mappingError()
 	}
 	type variant struct {
-		ID        string
-		Candidate automaticCandidate
+		id        string
+		candidate automaticCandidate
 	}
-	variants := []string{}
-	rows, e := tx.QueryContext(ctx, `SELECT c.file_id,c.payload FROM library_match_candidates c JOIN library_scan_files f ON f.id=c.file_id WHERE c.scan_id=? AND c.state='review' AND f.state='review' AND c.payload<>'{}'`, scanID)
+	variants := []variant{}
+	rows, e := tx.QueryContext(ctx, `SELECT c.file_id,c.payload FROM library_match_candidates c JOIN library_scan_files f ON f.id=c.file_id WHERE c.scan_id=? AND c.state='review' AND f.state='review' AND f.deletion_pending=0 AND c.payload<>'{}'`, scanID)
 	if e != nil {
 		return 0, e
 	}
@@ -232,51 +240,72 @@ func (s *Service) ResolveDuplicate(ctx context.Context, scanID string, in Duplic
 			continue
 		}
 		var candidate automaticCandidate
-		if json.Unmarshal([]byte(body), &candidate) != nil || !automaticDuplicateContains(candidate.DuplicateKeys, in.Key) {
+		if json.Unmarshal([]byte(body), &candidate) != nil || candidate.Snapshot.Choice.FileID != id || !automaticDuplicateContains(candidate.DuplicateKeys, in.Key) {
 			continue
 		}
-		for _, target := range candidate.Snapshot.Choice.Episodes {
-			if !keepTargets[target] {
-				rows.Close()
-				return 0, problem("invalid_mapping", "Another duplicate variant covers an episode the selected file does not. Review those files separately.")
+		if in.Action == DuplicateDeleteOthers {
+			for _, target := range candidate.Snapshot.Choice.Episodes {
+				if !keepTargets[target] {
+					rows.Close()
+					return 0, problem("invalid_mapping", "Another file covers an episode the selected file does not. Correct its episode mapping before deleting it.")
+				}
 			}
 		}
-		variants = append(variants, id)
+		variants = append(variants, variant{id: id, candidate: candidate})
 	}
 	e = rows.Err()
 	rows.Close()
 	if e != nil {
 		return 0, e
 	}
-	if len(variants) == 0 {
-		return 0, problem("scan_busy", "This duplicate review changed. Reload the scan.")
+	if in.Action == DuplicateDeleteOthers && len(variants) == 0 {
+		return 0, problem("scan_busy", "There is no other file to delete. Reload this duplicate review.")
 	}
-	var keepPath, episodeTitle string
-	var season, number int
-	if e = tx.QueryRowContext(ctx, `SELECT relative_path FROM library_scan_files WHERE id=? AND scan_id=?`, in.KeepFileID, scanID).Scan(&keepPath); e != nil {
-		return 0, e
-	}
-	if e = tx.QueryRowContext(ctx, `SELECT s.number,e.number,e.title FROM episodes e JOIN seasons s ON s.id=e.season_id WHERE e.id=?`, episodeID).Scan(&season, &number, &episodeTitle); e != nil {
-		return 0, e
-	}
-	message := fmt.Sprintf("Skipped duplicate variant. %s was chosen to register S%02dE%02d %s.", path.Base(keepPath), season, number, strings.TrimSpace(episodeTitle))
-	for _, id := range variants {
-		res, err := tx.ExecContext(ctx, `UPDATE library_scan_files SET state='skipped',message=?,updated_at=unixepoch() WHERE id=? AND scan_id=? AND state='review' AND lease_until<unixepoch()`, strings.TrimSpace(message), id, scanID)
-		if err != nil {
-			return 0, err
+	if in.Action == DuplicateDeleteOthers {
+		var keepPath, episodeTitle string
+		var season, number int
+		if e = tx.QueryRowContext(ctx, `SELECT relative_path FROM library_scan_files WHERE id=? AND scan_id=?`, in.KeepFileID, scanID).Scan(&keepPath); e != nil {
+			return 0, e
 		}
-		if n, _ := res.RowsAffected(); n != 1 {
-			return 0, problem("scan_busy", "This duplicate review changed. Reload the scan.")
+		if e = tx.QueryRowContext(ctx, `SELECT s.number,e.number,e.title FROM episodes e JOIN seasons s ON s.id=e.season_id WHERE e.id=?`, episodeID).Scan(&season, &number, &episodeTitle); e != nil {
+			return 0, e
 		}
-		if _, err = tx.ExecContext(ctx, `DELETE FROM library_match_candidates WHERE file_id=?`, id); err != nil {
-			return 0, err
+		message := strings.TrimSpace(fmt.Sprintf("Queued for permanent deletion after duplicate review. %s was selected for S%02dE%02d %s.", path.Base(keepPath), season, number, episodeTitle))
+		for _, item := range variants {
+			var relative string
+			if e = tx.QueryRowContext(ctx, `SELECT relative_path FROM library_scan_files WHERE id=? AND scan_id=?`, item.id, scanID).Scan(&relative); e != nil {
+				return 0, e
+			}
+			stage := relative + ".reelscarey-duplicate-" + ID()
+			targets, marshalErr := json.Marshal(item.candidate.Snapshot.EpisodeSnapshot)
+			if marshalErr != nil {
+				return 0, marshalErr
+			}
+			res, err := tx.ExecContext(ctx, `UPDATE library_scan_files SET state='blocked',message=?,targets=?,deletion_pending=1,deletion_stage=?,deletion_keep_id=?,deletion_episode_id=?,lease_owner='',lease_until=0,updated_at=unixepoch() WHERE id=? AND scan_id=? AND state='review' AND deletion_pending=0 AND lease_until<unixepoch()`, message, string(targets), stage, in.KeepFileID, episodeID, item.id, scanID)
+			if err != nil {
+				return 0, err
+			}
+			if n, _ := res.RowsAffected(); n != 1 {
+				return 0, problem("scan_busy", "This duplicate review changed. Reload the scan.")
+			}
 		}
-	}
-	if e = s.queueExistingRegistrationTx(ctx, tx, in.KeepFileID, ExistingRegistration{MediaID: keep.Snapshot.Choice.MediaID, Episodes: keep.Snapshot.Choice.Episodes}, false); e != nil {
-		return 0, e
-	}
-	if _, e = tx.ExecContext(ctx, `UPDATE library_match_candidates SET state='queued',message='Duplicate variant resolved; waiting for file verification.' WHERE file_id=?`, in.KeepFileID); e != nil {
-		return 0, e
+		if e = s.queueExistingRegistrationTx(ctx, tx, in.KeepFileID, ExistingRegistration{MediaID: keep.Snapshot.Choice.MediaID, Episodes: keep.Snapshot.Choice.Episodes}, false); e != nil {
+			return 0, e
+		}
+		if _, e = tx.ExecContext(ctx, `UPDATE library_match_candidates SET state='queued',message='Selected duplicate kept; waiting for file verification.' WHERE file_id=?`, in.KeepFileID); e != nil {
+			return 0, e
+		}
+	} else {
+		all := append([]variant{{id: in.KeepFileID, candidate: keep}}, variants...)
+		for _, item := range all {
+			registration := ExistingRegistration{MediaID: item.candidate.Snapshot.Choice.MediaID, Episodes: item.candidate.Snapshot.Choice.Episodes, AllowVersions: true}
+			if e = s.queueExistingRegistrationTx(ctx, tx, item.id, registration, false); e != nil {
+				return 0, e
+			}
+			if _, e = tx.ExecContext(ctx, `UPDATE library_match_candidates SET state='queued',message='Kept as an episode version; waiting for file verification.' WHERE file_id=?`, item.id); e != nil {
+				return 0, e
+			}
+		}
 	}
 	if e = tx.Commit(); e != nil {
 		return 0, e

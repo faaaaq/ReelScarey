@@ -379,7 +379,7 @@ func (s *Service) RemoveLibraryScan(ctx context.Context, id string) error {
 		return e
 	}
 	var active int
-	if e = tx.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM library_scans WHERE id=? AND (state IN ('queued','scanning') OR lease_until>=unixepoch()))+(SELECT COUNT(*) FROM library_scan_files WHERE scan_id=? AND (state IN ('queued','verifying') OR lease_until>=unixepoch()))+(SELECT COUNT(*) FROM library_match_jobs WHERE scan_id=? AND (state IN ('pending','running','waiting') OR lease_until>=unixepoch()))`, id, id, id).Scan(&active); e != nil {
+	if e = tx.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM library_scans WHERE id=? AND (state IN ('queued','scanning') OR lease_until>=unixepoch()))+(SELECT COUNT(*) FROM library_scan_files WHERE scan_id=? AND (state IN ('queued','verifying') OR deletion_pending<>0 OR lease_until>=unixepoch()))+(SELECT COUNT(*) FROM library_match_jobs WHERE scan_id=? AND (state IN ('pending','running','waiting') OR lease_until>=unixepoch()))`, id, id, id).Scan(&active); e != nil {
 		return e
 	}
 	if active > 0 {
@@ -412,17 +412,25 @@ type DiscoveredFile struct {
 	Destination      string   `json:"destination"`
 	PlannedOperation string   `json:"planned_operation"`
 	MatchEvidence    []string `json:"match_evidence"`
+	Duplicate        bool     `json:"duplicate,omitempty"`
+	DeletionPending  bool     `json:"deletion_pending,omitempty"`
 	targets          []TVTarget
 	owner            string
 	identity         string
+	allowVersions    bool
+	deletionPending  int
+	deletionStage    string
+	deletionKeepID   string
+	deletionEpisode  int64
 }
 
-const discoveredColumns = `id,scan_id,relative_path,size_bytes,mtime,state,media_id,media_file_id,message,targets,lease_owner,file_identity`
+const discoveredColumns = `id,scan_id,relative_path,size_bytes,mtime,state,media_id,media_file_id,message,targets,lease_owner,file_identity,allow_versions,deletion_pending,deletion_stage,deletion_keep_id,deletion_episode_id`
 
 func scanDiscovered(row scanner) (DiscoveredFile, error) {
 	var f DiscoveredFile
 	var targets string
-	e := row.Scan(&f.ID, &f.ScanID, &f.Path, &f.Size, &f.Mtime, &f.State, &f.MediaID, &f.MediaFileID, &f.Message, &targets, &f.owner, &f.identity)
+	e := row.Scan(&f.ID, &f.ScanID, &f.Path, &f.Size, &f.Mtime, &f.State, &f.MediaID, &f.MediaFileID, &f.Message, &targets, &f.owner, &f.identity, &f.allowVersions, &f.deletionPending, &f.deletionStage, &f.deletionKeepID, &f.deletionEpisode)
+	f.DeletionPending = f.deletionPending != 0
 	if e == nil {
 		e = json.Unmarshal([]byte(targets), &f.targets)
 	}
@@ -538,13 +546,14 @@ func (s *Service) decorateDiscoveredReview(ctx context.Context, f *DiscoveredFil
 	if f.Hint != "" {
 		f.MatchEvidence = append(f.MatchEvidence, "Filename hint (supporting evidence): "+f.Hint)
 	}
-	var raw, candidateMessage string
+	var raw, candidateMessage, candidateState string
 	var candidate automaticCandidate
-	err := s.db.QueryRowContext(ctx, `SELECT payload,message FROM library_match_candidates WHERE file_id=?`, f.ID).Scan(&raw, &candidateMessage)
+	err := s.db.QueryRowContext(ctx, `SELECT payload,message,state FROM library_match_candidates WHERE file_id=?`, f.ID).Scan(&raw, &candidateMessage, &candidateState)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
 	hasCandidate := err == nil && json.Unmarshal([]byte(raw), &candidate) == nil && candidate.Snapshot.Choice.FileID == f.ID
+	f.Duplicate = f.State == "review" && candidateState == "review" && hasCandidate && len(candidate.DuplicateKeys) > 0
 	title := ""
 	targets := f.targets
 	if hasCandidate {
@@ -579,6 +588,11 @@ func (s *Service) decorateDiscoveredReview(ctx context.Context, f *DiscoveredFil
 	if f.Message != "" {
 		f.MatchEvidence = append(f.MatchEvidence, f.Message)
 	}
+	if f.deletionPending != 0 {
+		f.PlannedOperation = "Permanent deletion is pending after duplicate review. The selected version is preserved."
+		f.MatchEvidence = append(f.MatchEvidence, "The exact source identity and staged path are journaled for recovery.")
+		return nil
+	}
 	switch f.State {
 	case "registered":
 		f.PlannedOperation = "Registered in place; no rename, move or retag was performed."
@@ -602,6 +616,11 @@ func (s *Service) decorateDiscoveredReview(ctx context.Context, f *DiscoveredFil
 }
 
 func (s *Service) SkipDiscovered(ctx context.Context, id string) error {
+	// Cancellation takes the exclusive media gate internally. Ordinary skips
+	// retain the existing read-side media behavior.
+	if handled, e := s.cancelDuplicateDeletion(ctx, id); handled || e != nil {
+		return e
+	}
 	defer organization.ReadMedia()()
 	if e := organization.EnsureMediaAvailable(ctx, s.db); e != nil {
 		return e
@@ -614,7 +633,7 @@ func (s *Service) SkipDiscovered(ctx context.Context, id string) error {
 	if e = organization.EnsureMediaAvailableTx(ctx, tx); e != nil {
 		return e
 	}
-	res, e := tx.ExecContext(ctx, `UPDATE library_scan_files SET state='skipped',message='Skipped during review.',updated_at=unixepoch() WHERE id=? AND state IN ('review','blocked') AND lease_until<unixepoch()`, id)
+	res, e := tx.ExecContext(ctx, `UPDATE library_scan_files SET state='skipped',message='Skipped during review.',updated_at=unixepoch() WHERE id=? AND state IN ('review','blocked') AND deletion_pending=0 AND lease_until<unixepoch()`, id)
 	if e != nil {
 		return e
 	}
@@ -629,6 +648,9 @@ type ExistingRegistration struct {
 	MediaID  int64   `json:"media_id"`
 	Episodes []int64 `json:"episode_ids"`
 	Reviewed bool    `json:"reviewed"`
+	// AllowVersions is set only by the explicit duplicate-resolution endpoint.
+	// It is deliberately not accepted by the ordinary public registration API.
+	AllowVersions bool `json:"-"`
 }
 
 func (s *Service) RegisterDiscovered(ctx context.Context, id string, in ExistingRegistration) error {
@@ -727,7 +749,7 @@ func (s *Service) queueExistingRegistrationTx(ctx context.Context, tx *sql.Tx, i
 			return problem("invalid_mapping", "One file can cover consecutive episodes from one season, up to 20 episodes.")
 		}
 	}
-	if e = existingTargetFree(ctx, tx, in.MediaID, kind, targets); e != nil {
+	if e = existingTargetFree(ctx, tx, in.MediaID, kind, targets, in.AllowVersions); e != nil {
 		return e
 	}
 	payload, e := json.Marshal(targets)
@@ -737,7 +759,7 @@ func (s *Service) queueExistingRegistrationTx(ctx context.Context, tx *sql.Tx, i
 	if dryRun {
 		return nil
 	}
-	res, e := tx.ExecContext(ctx, `UPDATE library_scan_files SET state='queued',media_id=?,targets=?,message='Waiting for file verification.',updated_at=unixepoch() WHERE id=? AND state IN ('review','blocked') AND lease_until<unixepoch()`, in.MediaID, string(payload), id)
+	res, e := tx.ExecContext(ctx, `UPDATE library_scan_files SET state='queued',media_id=?,targets=?,allow_versions=?,message='Waiting for file verification.',updated_at=unixepoch() WHERE id=? AND state IN ('review','blocked') AND deletion_pending=0 AND lease_until<unixepoch()`, in.MediaID, string(payload), boolInt(in.AllowVersions), id)
 	if e != nil {
 		return e
 	}
@@ -747,7 +769,7 @@ func (s *Service) queueExistingRegistrationTx(ctx context.Context, tx *sql.Tx, i
 	}
 	return nil
 }
-func existingTargetFree(ctx context.Context, tx *sql.Tx, id int64, kind string, targets []TVTarget) error {
+func existingTargetFree(ctx context.Context, tx *sql.Tx, id int64, kind string, targets []TVTarget, allowVersions bool) error {
 	var count int
 	if kind == "movie" {
 		// Registering an existing version never replaces files or changes download
@@ -765,11 +787,19 @@ func existingTargetFree(ctx context.Context, tx *sql.Tx, id int64, kind string, 
 		if e := validateTVTarget(ctx, tx, id, t); e != nil {
 			return e
 		}
-		if e := tx.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM episode_files WHERE episode_id=?)+(SELECT COUNT(*) FROM episode_downloads WHERE episode_id=?)+(SELECT COUNT(*) FROM youtube_jobs WHERE episode_id=? AND target_kind='episode' AND state NOT IN ('completed','cancelled','failed'))`, t.EpisodeID, t.EpisodeID, t.EpisodeID).Scan(&count); e != nil {
+		if e := tx.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM episode_downloads WHERE episode_id=?)+(SELECT COUNT(*) FROM youtube_jobs WHERE episode_id=? AND target_kind='episode' AND state NOT IN ('completed','cancelled','failed'))`, t.EpisodeID, t.EpisodeID).Scan(&count); e != nil {
 			return e
 		}
 		if count > 0 {
-			return problem("episode_busy", "An episode is already registered or reserved by a download. Review that episode first.")
+			return problem("episode_busy", "An episode is reserved by an active download. Finish or cancel it before registering another version.")
+		}
+		if !allowVersions {
+			if e := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM episode_files WHERE episode_id=?`, t.EpisodeID).Scan(&count); e != nil {
+				return e
+			}
+			if count > 0 {
+				return problem("episode_busy", "This episode already has a registered file. Use duplicate review to keep another version or choose a different episode.")
+			}
 		}
 	}
 	return nil

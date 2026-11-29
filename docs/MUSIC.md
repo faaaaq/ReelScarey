@@ -51,12 +51,21 @@ completed folder, and runs wanted-album searches on a schedule.
 - Dashboard surfaces bounded failed or incomplete music acquisitions with the
   title, track counts, reported error and a link to the full download queue.
 - Scan a folder below the media root:
-  - bounded walk (20,000 audio files, 24 folder levels, no symlinks);
+  - bounded walk (100,000 audio files, 24 folder levels, no symlinks);
   - a name-only pre-count before the walk feeds a live progress bar;
   - FFprobe tag reading for MP3, FLAC, M4A/MP4, OGG/Opus, WAV, AIFF and WMA;
   - SHA-256 evidence (up to 512 MiB per file);
   - matching against the local catalog by MusicBrainz release-group ID or by
-    album title plus artist name;
+    album title plus artist name, folding "&"/"and", "Pt."/"Part",
+    "Vol."/"Volume" and a trailing edition note such as "(Deluxe)"; duplicate
+    titles are ranked by saved track count and an exact tie stays unresolved;
+  - an artist name with an accent, "&" or "and" falls back to a folded
+    comparison because SQLite `lower()` is ASCII-only;
+  - the ambiguity flag is stored on the scan file and reloaded when a workflow
+    resumes, so a restart keeps the file in the reviewed flow;
+  - match results are written in one transaction after matching finishes;
+  - per-file rows for scans older than the ten most recent finished scans are
+    pruned when a new scan starts;
   - review of matched and unresolved files. A well-tagged file can then be
     matched locally by **Match All** without a MusicBrainz or AcoustID call.
 - Resume an interrupted import: a normal rescan skips unchanged registered files
@@ -438,7 +447,7 @@ the scan for manual review. Every long step is saved in `music_scans` and run by
 one durable background worker; the browser's HTTP request never owns the work.
 
 - **Live scan progress.** Before walking, the scan does a fast name-only count of
-  eligible audio files (same extension, depth, symlink and 20,000-file rules) and
+  eligible audio files (same extension, depth, symlink and 100,000-file rules) and
   stores it in `progress_total`. The walk writes `progress_done`, `file_count`,
   `skipped_count` and a message after every bounded batch, not after every file.
   If the pre-count fails, `progress_total` stays `0` and the message says the bar
@@ -971,6 +980,26 @@ blocked files, import, organize and tag — is implemented, including upgrade
 suggestions, per-album preference overrides and the confirmed source-upgrade
 queue. Optional future work: unattended (scheduled) upgrade replacement and
 richer multi-profile assignment.
+
+## Scope policy for the music package
+
+`internal/music` also carries the Subsonic-compatible endpoint, the transcoder,
+the stream cache, playlists and the download clients. They stay in the package
+because they share the catalog, the audio-source selection and the settings
+store, and moving them would duplicate that wiring. The boundary is:
+
+- **Core library** — scan, match, review, register, organize and tag. This is
+  the part the review flow depends on and the part that must stay restart-safe.
+- **Playback and delivery** — the web player, the optional Subsonic endpoint,
+  transcoding and the stream cache. They read the catalog but never mutate
+  review state.
+- **Acquisition** — wanted albums, indexer search, download clients, source
+  upgrades and the conversion queue. They write jobs and catalog rows, never
+  scan-file review rows.
+
+A change that crosses those boundaries needs an explicit note in the release
+notes. New playback or acquisition features must not add columns to
+`music_scan_files`; review state belongs to the core library only.
 
 ## Validation
 

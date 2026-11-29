@@ -4,10 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/url"
 	"path"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 type ScanAlbumCandidate struct {
@@ -253,4 +255,269 @@ func sameAlbumTracklist(files []ScanFile, tracks []Track, releaseGroupID string)
 		used[id] = true
 	}
 	return true
+}
+
+// findCatalogAlbum resolves one saved album by normalized title inside one
+// artist. It never creates anything and never guesses between two exact titles.
+func (s *Service) findCatalogAlbum(ctx context.Context, title, artistName string) (int64, int64, error) {
+	if strings.TrimSpace(artistName) == "" {
+		return 0, 0, nil
+	}
+	seen := map[int64]bool{}
+	ids := []int64{}
+	names := artistNameVariants(artistName)
+	if extra, err := s.aliasCanonicals(ctx, artistName); err != nil {
+		return 0, 0, err
+	} else {
+		names = append(names, extra...)
+	}
+	for _, name := range names {
+		rows, err := s.store.db.QueryContext(ctx, `SELECT id,name FROM music_artists WHERE lower(trim(name))=lower(?) ORDER BY id`, name)
+		if err != nil {
+			return 0, 0, err
+		}
+		for rows.Next() {
+			var id int64
+			var stored string
+			if err := rows.Scan(&id, &stored); err != nil {
+				rows.Close()
+				return 0, 0, err
+			}
+			if !seen[id] && artistNamesEqual(stored, artistName) {
+				seen[id] = true
+				ids = append(ids, id)
+			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return 0, 0, err
+		}
+		rows.Close()
+	}
+	if len(ids) == 0 && needsFoldedArtistScan(artistName) {
+		// SQLite lower() is ASCII-only and cannot bridge "&"/"and", so fall
+		// back to comparing every artist with the folded matcher.
+		rows, err := s.store.db.QueryContext(ctx, `SELECT id,name FROM music_artists ORDER BY id`)
+		if err != nil {
+			return 0, 0, err
+		}
+		for rows.Next() {
+			var id int64
+			var stored string
+			if err := rows.Scan(&id, &stored); err != nil {
+				rows.Close()
+				return 0, 0, err
+			}
+			if artistNamesEqual(stored, artistName) {
+				ids = append(ids, id)
+			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return 0, 0, err
+		}
+		rows.Close()
+	}
+	artistID, albumID, _, err := s.albumByTitleInArtists(ctx, ids, title)
+	return artistID, albumID, err
+}
+
+// aliasCanonicals returns the catalog names a user alias points at.
+func (s *Service) aliasCanonicals(ctx context.Context, name string) ([]string, error) {
+	rows, err := s.store.db.QueryContext(ctx, `SELECT canonical FROM music_artist_aliases WHERE lower(trim(alias))=lower(trim(?)) ORDER BY id`, name)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var canonical string
+		if err := rows.Scan(&canonical); err != nil {
+			return nil, err
+		}
+		out = append(out, canonical)
+	}
+	return out, rows.Err()
+}
+
+// needsFoldedArtistScan reports names the ASCII-only SQL pre-filter can miss.
+func needsFoldedArtistScan(name string) bool {
+	if strings.ContainsRune(name, '&') || strings.Contains(strings.ToLower(name), " and ") {
+		return true
+	}
+	for _, r := range name {
+		if r > unicode.MaxASCII {
+			return true
+		}
+	}
+	return false
+}
+
+// artistNameVariants covers the common "The ..." article difference without a
+// full catalog scan.
+func artistNameVariants(name string) []string {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil
+	}
+	out := []string{name}
+	if len(name) > 4 && strings.EqualFold(name[:4], "the ") {
+		if trimmed := strings.TrimSpace(name[4:]); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	} else {
+		out = append(out, "The "+name)
+	}
+	if group, ok := reviewedArtistAlias(name); ok {
+		seen := map[string]bool{}
+		for _, existing := range out {
+			seen[strings.ToLower(strings.TrimSpace(existing))] = true
+		}
+		for _, alias := range group.names {
+			key := strings.ToLower(strings.TrimSpace(alias))
+			if !seen[key] {
+				seen[key] = true
+				out = append(out, alias)
+			}
+		}
+	}
+	return out
+}
+
+func (s *Service) albumByTitleInArtists(ctx context.Context, artistIDs []int64, title string) (int64, int64, bool, error) {
+	matchedArtist, matchedAlbum := int64(0), int64(0)
+	for _, artistID := range artistIDs {
+		albumID, ok, err := s.findAlbumIDByTitle(ctx, artistID, title)
+		if err != nil {
+			return 0, 0, false, err
+		}
+		if !ok {
+			continue
+		}
+		if matchedAlbum != 0 && matchedAlbum != albumID {
+			return 0, 0, false, &Error{Code: "music_ambiguous_album", Message: fmt.Sprintf("More than one saved album matches this file's title %q. Tag the file with the MusicBrainz release-group ID.", title)}
+		}
+		matchedArtist, matchedAlbum = artistID, albumID
+	}
+	return matchedArtist, matchedAlbum, matchedAlbum != 0, nil
+}
+
+// findAlbumIDByTitle keeps the common exact-title case to one indexed query and
+// only loads the bounded album list when Unicode or punctuation folding is
+// needed. Two exact matches are reported as no match, never guessed.
+func (s *Service) findAlbumIDByTitle(ctx context.Context, artistID int64, title string) (int64, bool, error) {
+	rows, err := s.store.db.QueryContext(ctx, `SELECT id FROM music_albums WHERE artist_id=? AND lower(trim(title))=lower(?) ORDER BY id LIMIT 2`, artistID, title)
+	if err != nil {
+		return 0, false, err
+	}
+	ids := []int64{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return 0, false, err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, false, err
+	}
+	rows.Close()
+	if len(ids) == 1 {
+		return ids[0], true, nil
+	}
+	if len(ids) > 1 {
+		return s.rankAlbumCandidates(ctx, ids)
+	}
+	albums, err := s.store.Albums(ctx, artistID)
+	if err != nil {
+		return 0, false, err
+	}
+	candidates := []int64{}
+	for _, album := range albums {
+		if matchNameEqual(album.Title, title) {
+			candidates = append(candidates, album.ID)
+		}
+	}
+	if len(candidates) > 0 {
+		return s.rankAlbumCandidates(ctx, candidates)
+	}
+	// Second tier: ignore trailing edition notes such as "(Deluxe)" on either
+	// side.
+	want := editionlessTitleKey(title)
+	if want == "" {
+		want = normalizeMatchName(title)
+	}
+	if want == "" {
+		return 0, false, nil
+	}
+	for _, album := range albums {
+		key := editionlessTitleKey(album.Title)
+		if key == "" {
+			key = normalizeMatchName(album.Title)
+		}
+		if key != want || (key == normalizeMatchName(album.Title) && key == normalizeMatchName(title)) {
+			continue
+		}
+		candidates = append(candidates, album.ID)
+	}
+	if len(candidates) == 0 {
+		return 0, false, nil
+	}
+	return s.rankAlbumCandidates(ctx, candidates)
+}
+
+// rankAlbumCandidates resolves duplicate album titles by the number of saved
+// tracks. A tie stays unresolved rather than guessing.
+func (s *Service) rankAlbumCandidates(ctx context.Context, ids []int64) (int64, bool, error) {
+	unique := map[int64]bool{}
+	clean := make([]int64, 0, len(ids))
+	for _, id := range ids {
+		if !unique[id] {
+			unique[id] = true
+			clean = append(clean, id)
+		}
+	}
+	if len(clean) == 1 {
+		return clean[0], true, nil
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(clean)), ",")
+	args := make([]any, len(clean))
+	for i, id := range clean {
+		args[i] = id
+	}
+	rows, err := s.store.db.QueryContext(ctx, `SELECT album_id, COUNT(*) FROM music_tracks WHERE album_id IN (`+placeholders+`) GROUP BY album_id`, args...)
+	if err != nil {
+		return 0, false, err
+	}
+	counts := map[int64]int{}
+	for rows.Next() {
+		var id int64
+		var n int
+		if err := rows.Scan(&id, &n); err != nil {
+			rows.Close()
+			return 0, false, err
+		}
+		counts[id] = n
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, false, err
+	}
+	rows.Close()
+	best, bestCount, tie := int64(0), -1, false
+	for _, id := range clean {
+		n := counts[id]
+		switch {
+		case n > bestCount:
+			best, bestCount, tie = id, n, false
+		case n == bestCount:
+			tie = true
+		}
+	}
+	if best == 0 || tie {
+		return 0, false, nil
+	}
+	return best, true, nil
 }

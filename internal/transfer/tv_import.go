@@ -103,14 +103,14 @@ func (s *Service) registerImport(ctx context.Context, tx *sql.Tx, j Job, p impor
 			return e
 		}
 		for _, t := range j.fileTargets {
-			if _, e := tx.ExecContext(ctx, `INSERT INTO episode_files(episode_id,media_file_id) VALUES(?,?) ON CONFLICT(episode_id) DO NOTHING`, t.EpisodeID, fileID); e != nil {
+			if _, e := tx.ExecContext(ctx, `INSERT INTO episode_files(episode_id,media_file_id) VALUES(?,?) ON CONFLICT(episode_id,media_file_id) DO NOTHING`, t.EpisodeID, fileID); e != nil {
 				return e
 			}
-			var existing int64
-			if e := tx.QueryRowContext(ctx, `SELECT media_file_id FROM episode_files WHERE episode_id=?`, t.EpisodeID).Scan(&existing); e != nil {
+			var other int
+			if e := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM episode_files WHERE episode_id=? AND media_file_id<>?`, t.EpisodeID, fileID).Scan(&other); e != nil {
 				return e
 			}
-			if existing != fileID {
+			if other != 0 {
 				return problem("episode_busy", "An episode already has a different imported file. It was not replaced.")
 			}
 		}

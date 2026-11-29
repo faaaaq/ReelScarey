@@ -54,6 +54,8 @@ func TestPopulatedDatabaseUpgradeAddsEvidenceAndPlaybackState(t *testing.T) {
 		ALTER TABLE music_albums DROP COLUMN custom_artwork_type;
 		ALTER TABLE music_albums DROP COLUMN custom_artwork_key;
 		ALTER TABLE music_tracks DROP COLUMN editor_fields;
+		ALTER TABLE music_scan_files DROP COLUMN ambiguous;
+		DROP TABLE music_artist_aliases;
 		ALTER TABLE music_acquisition_jobs DROP COLUMN audio_source;
 		ALTER TABLE music_preferences DROP COLUMN download_source;
 		ALTER TABLE music_preferences DROP COLUMN tidal_quality;
@@ -61,6 +63,12 @@ func TestPopulatedDatabaseUpgradeAddsEvidenceAndPlaybackState(t *testing.T) {
 		ALTER TABLE music_albums DROP COLUMN year_overridden;
 		ALTER TABLE music_artists DROP COLUMN name_overridden;
 		ALTER TABLE music_edit_jobs DROP COLUMN override_fields;
+		DROP INDEX library_duplicate_deletion;
+		ALTER TABLE library_scan_files DROP COLUMN allow_versions;
+		ALTER TABLE library_scan_files DROP COLUMN deletion_pending;
+		ALTER TABLE library_scan_files DROP COLUMN deletion_stage;
+		ALTER TABLE library_scan_files DROP COLUMN deletion_keep_id;
+		ALTER TABLE library_scan_files DROP COLUMN deletion_episode_id;
 		DROP INDEX music_acquisition_target_track;
 		ALTER TABLE music_acquisition_tracks DROP COLUMN target_album_id;
 		ALTER TABLE music_acquisition_tracks DROP COLUMN target_track_id;
@@ -108,8 +116,8 @@ func TestPopulatedDatabaseUpgradeAddsEvidenceAndPlaybackState(t *testing.T) {
 	}
 	defer upgraded.Close()
 	version, err := database.Version(ctx, upgraded)
-	if err != nil || version != 118 {
-		t.Fatalf("schema version = %d, want 118: %v", version, err)
+	if err != nil || version != 120 {
+		t.Fatalf("schema version = %d, want 120: %v", version, err)
 	}
 	var title, origin, evidence string
 	var duration int

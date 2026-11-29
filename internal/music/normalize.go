@@ -82,13 +82,75 @@ func normalizeMatchName(value string) string {
 			continue
 		}
 		switch {
+		case r == '&':
+			out.WriteString(" and ")
 		case unicode.IsLetter(r), unicode.IsDigit(r):
 			out.WriteRune(unicode.ToLower(r))
 		default:
 			out.WriteByte(' ')
 		}
 	}
-	return strings.Join(strings.Fields(out.String()), " ")
+	words := strings.Fields(out.String())
+	for i, w := range words {
+		if w == "and" || w == "n" {
+			continue
+		}
+		if syn, ok := titleWordSynonyms[w]; ok {
+			words[i] = syn
+		}
+	}
+	return strings.Join(words, " ")
+}
+
+// titleWordSynonyms folds common abbreviations so "Vol. 2" matches "Volume 2".
+var titleWordSynonyms = map[string]string{"pt": "part", "vol": "volume"}
+
+// editionMarkers are words that mark a trailing title note as an edition
+// variant rather than part of the title itself.
+var editionMarkers = []string{"deluxe", "remaster", "expanded", "edition", "explicit", "anniversary", "bonus", "reissue", "special", "collector", "mono", "stereo"}
+
+func hasEditionMarker(note string) bool {
+	key := normalizeMatchName(note)
+	for _, m := range editionMarkers {
+		if strings.Contains(key, m) {
+			return true
+		}
+	}
+	return false
+}
+
+// stripTrailingEditionNote removes one trailing "(...)", "[...]" or " - ..."
+// group that carries an edition word.
+func stripTrailingEditionNote(value string) (string, bool) {
+	value = strings.TrimSpace(value)
+	for _, pair := range [][2]string{{"(", ")"}, {"[", "]"}} {
+		if strings.HasSuffix(value, pair[1]) {
+			if i := strings.LastIndex(value, pair[0]); i > 0 && hasEditionMarker(value[i:]) {
+				return strings.TrimSpace(value[:i]), true
+			}
+		}
+	}
+	if i := strings.LastIndex(value, " - "); i > 0 && hasEditionMarker(value[i+3:]) {
+		return strings.TrimSpace(value[:i]), true
+	}
+	return value, false
+}
+
+// editionlessTitleKey returns the folded title with trailing edition notes
+// removed, or "" when nothing was stripped.
+func editionlessTitleKey(value string) string {
+	stripped := false
+	for {
+		next, ok := stripTrailingEditionNote(value)
+		if !ok {
+			break
+		}
+		value, stripped = next, true
+	}
+	if !stripped {
+		return ""
+	}
+	return normalizeMatchName(value)
 }
 
 func compactMatchName(value string) string {

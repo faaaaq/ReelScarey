@@ -10,11 +10,10 @@
 // inspected resolution. Anything else is needs_attention and names the first
 // failed check so an owner can review it.
 //
-// Current schema note: episode_files uses episode_id as its primary key, so a
-// registered episode normally has at most one media file. Episode groups
-// therefore usually stay empty; duplicate episode variants are reviewed before
-// registration in the existing-library scan flow. The query keeps the episode
-// grouping so a future schema that permits more than one claim still works.
+// Episode versions use a composite (episode_id, media_file_id) key. An episode
+// can therefore appear here after the owner explicitly keeps several existing-
+// library candidates. Ordinary download and replacement flows still refuse to
+// create additional versions implicitly.
 package duplicates
 
 import (

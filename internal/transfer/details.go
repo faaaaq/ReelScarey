@@ -112,7 +112,7 @@ func (s *Service) Details(ctx context.Context, id int64, page int) (ItemDetails,
 			rows.Close()
 			return out, e
 		}
-		if item.Kind == "movie" {
+		if item.Kind == "movie" || item.Kind == "series" {
 			if label := strings.TrimSpace(manual); label != "" {
 				f.VersionLabel = label
 				f.VersionManual = true

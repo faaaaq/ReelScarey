@@ -24,6 +24,14 @@ func replacementTarget(ctx context.Context, q queryer, t Target) (int64, string,
 		}
 		err = q.QueryRowContext(ctx, `SELECT id,sha256 FROM media_files WHERE movie_id=?`, t.MediaID).Scan(&id, &sha)
 	} else {
+		var count int
+		if err = q.QueryRowContext(ctx, `SELECT COUNT(DISTINCT media_file_id) FROM episode_files WHERE episode_id=?`, t.EpisodeID).Scan(&count); err != nil {
+			return 0, "", err
+		}
+		// As with movie versions, this workflow has no episode-version selector.
+		if count > 1 {
+			return 0, "", ErrBusy
+		}
 		err = q.QueryRowContext(ctx, `SELECT f.id,f.sha256 FROM media_files f JOIN episode_files e ON e.media_file_id=f.id WHERE e.episode_id=?`, t.EpisodeID).Scan(&id, &sha)
 	}
 	if err == sql.ErrNoRows {

@@ -910,7 +910,7 @@ func (s *Store) SeriesSourceSummaries(ctx context.Context) ([]SeriesSourceSummar
 (SELECT COUNT(*) FROM youtube_jobs j WHERE j.series_source_id=s.id AND j.state='downloading'),
 (SELECT COUNT(*) FROM youtube_jobs j WHERE j.series_source_id=s.id AND j.state='awaiting_review'),
 (SELECT COUNT(*) FROM youtube_jobs j WHERE j.series_source_id=s.id AND j.state='completed'),
-(SELECT COUNT(*) FROM `+seriesSummaryBoundSet+` b JOIN episode_files f ON f.episode_id=b.episode_id),
+(SELECT COUNT(*) FROM `+seriesSummaryBoundSet+` b WHERE EXISTS(SELECT 1 FROM episode_files f WHERE f.episode_id=b.episode_id)),
 (SELECT COUNT(*) FROM `+seriesSummaryBoundSet+` b WHERE NOT EXISTS(SELECT 1 FROM episode_files f WHERE f.episode_id=b.episode_id))
 FROM youtube_series_sources s JOIN media_items m ON m.id=s.media_id AND m.kind='series'
 ORDER BY m.title COLLATE NOCASE,s.created_at,s.id LIMIT 500`)

@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { Theme } from "@radix-ui/themes";
@@ -200,15 +200,18 @@ describe("navigation groups the settings and library tasks", () => {
       </Theme>,
     );
     await screen.findByRole("heading", { name: "Music discover" });
-    const discover = await screen.findByRole("link", { name: "Discover" });
+    const nav = screen.getByRole("navigation", { name: "Main navigation" });
+    const discover = within(nav).getByRole("link", { name: "Discover" });
     await waitFor(() =>
       expect(discover).toHaveAttribute("aria-current", "page"),
     );
-    expect(screen.getByRole("link", { name: "Player" })).toHaveAttribute(
+    expect(within(nav).getByRole("link", { name: "Player" })).toHaveAttribute(
       "href",
       "/music/player",
     );
-    expect(screen.getByRole("link", { name: "Server" })).toBeInTheDocument();
+    expect(
+      within(nav).getByRole("link", { name: "Server" }),
+    ).toBeInTheDocument();
   });
 });
 

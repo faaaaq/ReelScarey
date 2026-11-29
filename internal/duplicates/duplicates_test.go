@@ -132,12 +132,12 @@ func TestReviewDoesNotMergeEpisodeIdentities(t *testing.T) {
 	}
 	for _, g := range report.Groups {
 		if g.Kind == "episode" {
-			t.Fatalf("one registered file per episode must not form a group: %+v", g)
+			t.Fatalf("single-file episodes must not form a group: %+v", g)
 		}
 	}
 
 	// A shared file serving several episodes is also not a duplicate of itself.
-	exec(t, db, `INSERT INTO episode_files(episode_id,media_file_id) VALUES(2,20) ON CONFLICT(episode_id) DO UPDATE SET media_file_id=20`)
+	exec(t, db, `DELETE FROM episode_files WHERE episode_id=2; INSERT INTO episode_files(episode_id,media_file_id) VALUES(2,20)`)
 	report, err = Review(context.Background(), db, 50, false)
 	if err != nil {
 		t.Fatal(err)

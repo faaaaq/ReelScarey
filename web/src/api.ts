@@ -517,6 +517,7 @@ export type MusicScanFile = {
   track_id: number | null;
   state: "matched" | "unresolved" | "registered" | "skipped";
   error: string;
+  ambiguous: boolean;
 };
 
 export type MusicScanList = {

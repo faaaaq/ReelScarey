@@ -655,10 +655,8 @@ describe("music import", () => {
     mount();
 
     await screen.findByText(/Scan #1/);
-    const filter = (await screen.findByRole("combobox", {
-      name: "Scanned file filter",
-    })) as HTMLSelectElement;
-    await waitFor(() => expect(filter.value).toBe("unresolved"));
+    const tab = await screen.findByRole("tab", { name: /Unresolved \(1\)/ });
+    await waitFor(() => expect(tab).toHaveAttribute("aria-selected", "true"));
     expect(
       screen.getByRole("table", { name: "Scanned music files (unresolved)" }),
     ).toBeVisible();
