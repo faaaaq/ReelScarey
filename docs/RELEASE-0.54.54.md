@@ -29,4 +29,23 @@ CI.
 
 ## Publication and live deployment
 
-Pending mandatory release-branch checks, Docker publication and live upgrade.
+Required release-branch checks passed in GitHub Actions run `46264543522`.
+The first attempt reached the 45-minute job timeout during post-action Go cache
+cleanup after every application check, including the race suite, had passed;
+the failed-job rerun completed green as attempt 2. Docker publication run
+`46272087851` passed AMD64 and ARM64 candidate builds, runtime acceptance,
+manifest assembly, final-tag pulls and provenance signing.
+
+The verified multi-architecture manifest digest for `0.54.54`, `latest` and the
+release commit tag is
+`sha256:e49e36f9facc22449d2be5589206473e86720c9b7a4764711c365dbba274d618`,
+built from release commit `12011bc2183144242046ea742549c19dbb84abff`.
+
+The live Compose service was upgraded to the versioned tag and reports
+`0.54.54`, schema `118`, Docker `healthy` and SQLite `integrity_check = ok`.
+Its stopped-container configuration backup is
+`/home/faaaaq/configs/reelscarey/config-backup-20261129084459`, with Compose
+backup `/home/faaaaq/configs/reelscarey/compose.yml.bak-20261129084459`; the
+backup passed SQLite integrity verification before the container was recreated.
+The pre-existing organization reservation completed after the upgrade, leaving
+no queued or running plans.
