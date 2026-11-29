@@ -1,4 +1,5 @@
 import { useEffect, useId, useState, type MouseEvent } from "react";
+import { Link } from "react-router-dom";
 import { Button } from "@radix-ui/themes";
 import { Trash2 } from "lucide-react";
 import { api, messageFor } from "../api";
@@ -207,7 +208,18 @@ export function LibraryDeletion({
           )}
         </>
       )}
-      {running && <p role="status">Deleting…</p>}
+      {state === "running" && <p role="status">Deleting…</p>}
+      {state === "queued" && (
+        <p role="status">
+          Queued. Non-overlapping deletion jobs run after the current media
+          file; track cleanup batches do not have to finish first.
+        </p>
+      )}
+      {jobID && (
+        <Link to={`/organization?view=jobs&plan=${encodeURIComponent(jobID)}`}>
+          Monitor in Jobs & history
+        </Link>
+      )}
       {(error ||
         status.error ||
         state === "failed" ||

@@ -236,8 +236,15 @@ export function MediaWorkBanner() {
           {error}
         </span>
       )}
-      <Link to="/organization?view=jobs" className="rs-work-link">
-        Open organization
+      <Link
+        to={
+          plan
+            ? `/organization?view=jobs&plan=${encodeURIComponent(plan.id)}`
+            : "/organization?view=jobs"
+        }
+        className="rs-work-link"
+      >
+        {plan ? "View job" : "Open organization"}
       </Link>
     </aside>
   );

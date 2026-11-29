@@ -111,13 +111,9 @@ func TestDegradedPlanDoesNotStarveQueuedPlan(t *testing.T) {
 	// on every tick until process restart.
 	// The degraded plan stays 'running' (its terminal write failed), which is
 	// the realistic shape the claim loop must survive alongside a queued plan.
-	// The one-work unique index normally prevents two claimable plans; the
-	// test drops it to exercise the cursor arithmetic the loop uses when a
-	// degraded and a queued plan coexist.
+	// Degraded and queued plans can coexist after the deletion-queue migration.
+	// The worker must skip the degraded row without starving independent work.
 	if _, err := f.db.Exec(`INSERT INTO organization_plans(id,state,message,snapshot,created_at,updated_at) VALUES(?,'running','',?,unixepoch()-100,unixepoch())`, "zzzz-degraded", `{"id":"zzzz-degraded","state":"running","phase":"planned","root":"`+jsonPath(dead)+`"}`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.db.Exec(`DROP INDEX organization_one_work`); err != nil {
 		t.Fatal(err)
 	}
 	seedQueuedPlan(t, f, "aaaa-queued", dead, `{"id":"aaaa-queued","state":"queued","phase":"planned","root":"`+jsonPath(dead)+`"}`)

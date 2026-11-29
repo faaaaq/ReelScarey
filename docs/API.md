@@ -621,7 +621,8 @@ GET/PUT `/organization` reads/saves revision-checked collection/naming rules
 `/library/items/{id}/organization` reads/saves a compatible future-import
 collection, empty library_key restoring section inheritance. GET
 `/organization/files` lists registered files without filesystem work. GET/POST
-`/organization/plans` lists recent saved reviews/jobs or previews explicit 1–100
+`/organization/plans` lists up to 20 saved reviews/jobs with running and queued
+work before failed and completed history, or previews explicit 1–100
 file_ids and optional target_library. Alternatively, supply media_id and a required
 target_library to review all 1–100 registered files for that title; file_ids and
 media_id cannot be combined. Set whole_folder to true to review the entire
@@ -1907,7 +1908,11 @@ files remain outside the operation.
   than reading entire movies. Confirmation atomically removes catalog records
   and saves the cleanup journal before unlinking files. Interrupted cleanup
   resumes only the reviewed paths and refuses changed/replaced files. Existing
-  legacy `mode:"trash"` plans retain their reviewed behavior.
+  legacy `mode:"trash"` plans retain their reviewed behavior. A deletion whose
+  reviewed paths do not overlap an active track cleanup can be reviewed and
+  queued during that cleanup. The worker runs it after the current video,
+  before the next cleanup file; overlapping paths and unsafe recovery remain
+  blocked. The dialog and progress banner link directly to the saved job.
 - `POST /api/v1/subtitles/track-cleanup` reviews a video scope and language
   policy. Set `mode` to `all_subtitles`, `other_subtitles`,
   `other_non_forced`, or `other_audio`. The optional `library` is a saved
@@ -1939,9 +1944,11 @@ files remain outside the operation.
   titles. Other organization operations and unsafe recovery keep their broader
   fence, and filesystem operations still serialize with the current file edit.
 - Apply a review with `POST /api/v1/organization/plans/{id}/apply` and read
-  progress via `GET /api/v1/organization/plans/{id}`. Applying only validates
-  and queues; it never waits for a running media operation. When another
-  organization batch is active the apply answers `409 organization_busy`
+  progress via `GET /api/v1/organization/plans/{id}`. Applying validates and
+  queues without waiting for a running media operation. A non-overlapping
+  permanent deletion can queue behind track cleanup and runs between cleanup
+  files; the worker revalidates its complete review before changing anything.
+  Other active organization batches answer `409 organization_busy`
   immediately instead of holding the request until the browser times out, and
   the message names the running operation and its progress. Track cleanup can
   be stopped from the progress banner while it runs; the video in progress
@@ -1958,8 +1965,8 @@ files remain outside the operation.
   phase or the owner stop state. The active-plan summary also exposes `action`,
   `mode`, and separate `disabled`/`dropped` counts.
 - `GET /api/v1/organization/active` returns `{active:false}` or
-  `{active:true,plan:{id,state,phase,kind,updated_at,...}}` for the one plan
-  the worker is running or has queued. `kind` is `track_cleanup`, `deletion`,
+  `{active:true,plan:{id,state,phase,kind,updated_at,...}}` for the current
+  running plan or the next queued plan. `kind` is `track_cleanup`, `deletion`,
   `replacement`, `folder_move` or `organization`. Track-cleanup plans carry
   `processed`, `total`, `changed`, `skipped`, `dropped` and bounded `issues`,
   so any page can show live progress without downloading plan snapshots.

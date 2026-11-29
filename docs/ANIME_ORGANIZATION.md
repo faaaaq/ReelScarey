@@ -129,8 +129,11 @@ A process-wide filesystem gate excludes ordinary import/discovery/subtitle work
 during execution. Durable queued/running reservations retain this exclusion after
 restart until the worker reconciles the journal. The normal OS config lock still
 prevents two app instances owning the same configuration. Publication and cleanup
-are separate recoverable phases; the UI shows recent jobs and can resume a saved
-failed job, with server verification. A changed review needs a fresh plan.
+are separate recoverable phases; the UI shows active jobs before recent history,
+links directly to their saved progress and can resume a saved failed job with
+server verification. A changed review needs a fresh plan. Non-overlapping
+permanent deletions may queue during track cleanup and run after its current
+video, before the next cleanup file; the gate still serializes every write.
 
 A queued job can be returned to review only before file work has started. There
 is no general rollback for an applied organization batch. Failed operations retain

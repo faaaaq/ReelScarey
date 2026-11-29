@@ -1,6 +1,7 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Theme } from "@radix-ui/themes";
+import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import { LibraryDeletion } from "../components/LibraryDeletion";
 
@@ -18,14 +19,16 @@ function mount() {
   });
   vi.stubGlobal("fetch", fetch);
   render(
-    <Theme>
-      <LibraryDeletion
-        selection="video_files"
-        ids={[42]}
-        label="Delete file"
-        onDone={done}
-      />
-    </Theme>,
+    <MemoryRouter>
+      <Theme>
+        <LibraryDeletion
+          selection="video_files"
+          ids={[42]}
+          label="Delete file"
+          onDone={done}
+        />
+      </Theme>
+    </MemoryRouter>,
   );
   return { done, fetch };
 }
@@ -81,6 +84,37 @@ describe("library file deletion", () => {
     await userEvent.click(screen.getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(done).toHaveBeenCalledTimes(1));
     expect(fetch.mock.calls.some(([url]) => url.endsWith("/apply"))).toBe(true);
+  });
+
+  it("shows a queued deletion and links to its live job", async () => {
+    const { fetch } = mount();
+    fetch.mockImplementation(async (url: string) => {
+      if (url.endsWith("/library/deletion"))
+        return Response.json({
+          id: "delete-review",
+          state: "review",
+          removal: { paths: ["Movies/Fixture.mkv"] },
+        });
+      if (url.endsWith("/apply")) return Response.json({ state: "queued" });
+      return Response.json({
+        id: "delete-review",
+        state: "queued",
+        removal: { paths: ["Movies/Fixture.mkv"] },
+      });
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Delete file" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Review deletion" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Delete" }),
+    );
+    expect(
+      await screen.findByText(/Queued\. Non-overlapping deletion jobs/),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("link", { name: "Monitor in Jobs & history" }),
+    ).toHaveAttribute("href", "/organization?view=jobs&plan=delete-review");
   });
 
   it("retains the explicit option to remove registrations while keeping files", async () => {

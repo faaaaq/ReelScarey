@@ -502,7 +502,7 @@ function Reorganize({
     setStale(false);
     return () => request.current?.abort();
   }, [path]);
-  const running = !!history.data?.items.some(
+  const running = !!jobs?.some(
     (p) => p.state === "queued" || p.state === "running",
   );
   useEffect(() => {
@@ -1431,10 +1431,9 @@ function Reorganize({
               )}
             </details>
           ))}
-        {history.data &&
-          !history.data.items.some((p) => p.state !== "review") && (
-            <p>No organization jobs yet.</p>
-          )}
+        {jobs && !jobs.some((p) => p.state !== "review") && (
+          <p>No organization jobs yet.</p>
+        )}
       </section>
     </>
   );

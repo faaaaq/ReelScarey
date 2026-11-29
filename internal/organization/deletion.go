@@ -84,13 +84,21 @@ func deletionFiles(ctx context.Context, q query, kind string, ids []int64) ([]in
 }
 
 func (s *Service) PreviewDeletion(ctx context.Context, request DeletionRequest) (Plan, error) {
-	if !mediaGate.TryRLock() {
-		return Plan{}, s.busyProblem(ctx, "review deletion again")
+	unlock, ok := TryReadMedia()
+	if !ok {
+		// Track cleanup releases the write gate between videos. Wait only for
+		// that current file, then verify the saved target set does not overlap
+		// this deletion. Other writers retain the immediate busy response.
+		active, present, err := s.Active(ctx)
+		if err != nil {
+			return Plan{}, err
+		}
+		if !present || active.Kind != "track_cleanup" {
+			return Plan{}, s.busyProblem(ctx, "review deletion again")
+		}
+		unlock = ReadMedia()
 	}
-	defer mediaGate.RUnlock()
-	if err := EnsureMediaAvailable(ctx, s.db); err != nil {
-		return Plan{}, err
-	}
+	defer unlock()
 	table, label := deletionTable(request.Selection)
 	ids := slices.Clone(request.IDs)
 	slices.Sort(ids)
@@ -225,6 +233,9 @@ func (s *Service) PreviewDeletion(ctx context.Context, request DeletionRequest) 
 	if err = deletionIdle(ctx, tx, r, files); err != nil {
 		return Plan{}, err
 	}
+	if err = ensureDeletionQueueAvailable(ctx, tx, p, false); err != nil {
+		return Plan{}, err
+	}
 	raw, err := json.Marshal(p)
 	if err != nil {
 		return Plan{}, err
@@ -233,6 +244,78 @@ func (s *Service) PreviewDeletion(ctx context.Context, request DeletionRequest) 
 		return Plan{}, err
 	}
 	return p, tx.Commit()
+}
+
+// ensureDeletionQueueAvailable permits independent deletion work to coexist
+// with a track-cleanup batch or another deletion. It never weakens recovery:
+// unsafe journals and all other organization kinds retain the library-wide
+// fence. Path comparisons use the immutable reviewed assets, so a committed
+// deletion remains a conflict even after its catalog rows are gone.
+func ensureDeletionQueueAvailable(ctx context.Context, q query, p Plan, requireActive bool) error {
+	var unresolved int
+	if err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM organization_plans WHERE state='failed' AND id<>? AND `+unsafeOrganizationFailure, p.ID).Scan(&unresolved); err != nil {
+		return err
+	}
+	if unresolved != 0 {
+		return problem("organization_busy", "Resolve the interrupted organization job before queueing more media work.")
+	}
+	if err := ensureSubtitlesAvailable(ctx, q); err != nil {
+		return err
+	}
+	rows, err := q.QueryContext(ctx, `SELECT snapshot FROM organization_plans WHERE state IN ('queued','running') AND id<>? ORDER BY created_at,id`, p.ID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	selected := map[string]bool{}
+	if p.Removal != nil {
+		for _, asset := range p.Removal.Assets {
+			selected[strings.ToLower(asset.Source)] = true
+		}
+	}
+	active := 0
+	for rows.Next() {
+		var raw string
+		if err = rows.Scan(&raw); err != nil {
+			return err
+		}
+		var other Plan
+		if err = json.Unmarshal([]byte(raw), &other); err != nil {
+			return err
+		}
+		active++
+		conflict := false
+		switch {
+		case other.TrackCleanup != nil:
+			for _, target := range other.TrackCleanup.Targets {
+				conflict = conflict || selected[strings.ToLower(target.Path)]
+			}
+			for _, sidecar := range other.TrackCleanup.Sidecars {
+				conflict = conflict || selected[strings.ToLower(sidecar.Source)]
+			}
+		case other.Removal != nil && other.Removal.Selection != "":
+			if p.Removal != nil && p.Removal.Selection == other.Removal.Selection {
+				for _, id := range other.Removal.IDs {
+					conflict = conflict || slices.Contains(p.Removal.IDs, id)
+				}
+			}
+			for _, asset := range other.Removal.Assets {
+				conflict = conflict || selected[strings.ToLower(asset.Source)]
+			}
+		default:
+			return problem("organization_busy", "Another organization job is using the library. This deletion cannot be queued behind it.")
+		}
+		if conflict {
+			return problem("media_busy", "The selected files are reserved by an active job. Choose unrelated items or wait for that job to finish.")
+		}
+	}
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	if requireActive && active == 0 {
+		return problem("organization_busy", "Another media operation is using the library. Wait for it to finish, then apply deletion again.")
+	}
+	return nil
 }
 
 func assetDigest(ctx context.Context, root *os.Root, name string) (string, error) {

@@ -1005,4 +1005,7 @@ it("opens a linked retry even when it is older than the recent job list", async 
   });
   mount("/organization?view=jobs&plan=older-retry");
   expect(await screen.findByText("Successful historical retry")).toBeVisible();
+  expect(
+    screen.queryByText("No organization jobs yet."),
+  ).not.toBeInTheDocument();
 });

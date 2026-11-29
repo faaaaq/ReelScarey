@@ -58,6 +58,10 @@ describe("media work banner", () => {
         "Removing media tracks · 2 of 5 videos · 3 tracks removed · 1 unresolved skip",
       ),
     ).toBeVisible();
+    expect(screen.getByRole("link", { name: "View job" })).toHaveAttribute(
+      "href",
+      "/organization?view=jobs&plan=cleanup-1",
+    );
     await user.click(
       screen.getByRole("button", { name: "Stop Removing media tracks" }),
     );

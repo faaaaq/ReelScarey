@@ -375,12 +375,13 @@ func (s *Service) busyProblem(ctx context.Context, retry string) error {
 		label, detail, retry))
 }
 
-// Active returns the plan the organization worker is currently running or has
-// queued, if any. Only one plan runs at a time; queued plans wait behind it.
+// Active returns the plan currently executing filesystem work or the next
+// queued plan. A track cleanup remains durable-running between its files while
+// an independent queued deletion takes a turn; writes still execute one at a time.
 func (s *Service) Active(ctx context.Context) (ActivePlan, bool, error) {
 	var id, raw string
 	var updated int64
-	err := s.db.QueryRowContext(ctx, `SELECT id,snapshot,updated_at FROM organization_plans WHERE state IN ('queued','running') ORDER BY id LIMIT 1`).Scan(&id, &raw, &updated)
+	err := s.db.QueryRowContext(ctx, `SELECT id,snapshot,updated_at FROM organization_plans WHERE state IN ('queued','running') ORDER BY CASE WHEN state='running' AND json_extract(snapshot,'$.track_cleanup') IS NULL THEN 0 WHEN state='running' THEN 1 ELSE 2 END,updated_at DESC,created_at,id LIMIT 1`).Scan(&id, &raw, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ActivePlan{}, false, nil
 	}
@@ -420,7 +421,7 @@ func (s *Service) Active(ctx context.Context) (ActivePlan, bool, error) {
 }
 
 func (s *Service) Plans(ctx context.Context) ([]Plan, error) {
-	rows, e := s.db.QueryContext(ctx, `SELECT id FROM organization_plans ORDER BY CASE WHEN state IN ('queued','running') OR (state='failed' AND `+unsafeOrganizationFailure+`) THEN 0 ELSE 1 END,created_at DESC,id DESC LIMIT 20`)
+	rows, e := s.db.QueryContext(ctx, `SELECT id FROM organization_plans ORDER BY CASE WHEN state='running' THEN 0 WHEN state='queued' THEN 1 WHEN state='failed' AND `+unsafeOrganizationFailure+` THEN 2 ELSE 3 END,created_at DESC,id DESC LIMIT 20`)
 	if e != nil {
 		return nil, e
 	}
@@ -457,25 +458,35 @@ func (s *Service) Apply(ctx context.Context, id string) (Plan, error) {
 	if permanent && (initial.State == "completed" || initial.State == "queued" || initial.State == "running") {
 		return initial, nil
 	}
-	// Applying never waits for a running media operation. The worker holds the
-	// service lock for a whole file rewrite (minutes for a large video), and a
-	// blocked apply only ends in a client-side timeout. Fail closed with a
-	// bounded error the UI can surface immediately instead.
+	// Other organization jobs still fail fast instead of waiting on the worker.
+	// A permanent deletion can be queued without touching the filesystem when a
+	// non-overlapping track cleanup is active. Execution repeats the complete
+	// review under the write gate before changing any catalog row or file.
+	deferred := false
+	requireActive := false
 	if !s.mu.TryLock() {
-		return initial, s.busyProblem(ctx, "apply again")
-	}
-	defer s.mu.Unlock()
-	if permanent {
-		if !mediaGate.TryRLock() {
-			return initial, s.busyProblem(ctx, "apply deletion again")
-		}
-		defer mediaGate.RUnlock()
-	} else {
-		unlock, ok := TryReadMedia()
-		if !ok {
+		if !permanent {
 			return initial, s.busyProblem(ctx, "apply again")
 		}
-		defer unlock()
+		deferred = true
+	} else {
+		defer s.mu.Unlock()
+	}
+	if !deferred {
+		if permanent {
+			if !mediaGate.TryRLock() {
+				deferred = true
+				requireActive = true
+			} else {
+				defer mediaGate.RUnlock()
+			}
+		} else {
+			unlock, ok := TryReadMedia()
+			if !ok {
+				return initial, s.busyProblem(ctx, "apply again")
+			}
+			defer unlock()
+		}
 	}
 	p, e := s.Plan(ctx, id)
 	if e != nil {
@@ -500,7 +511,7 @@ func (s *Service) Apply(ctx context.Context, id string) (Plan, error) {
 		return p, e
 	}
 	defer tx.Rollback()
-	if p.Phase == "planned" {
+	if p.Phase == "planned" && !deferred {
 		if p.Replacement != nil {
 			e = s.validateReplacement(ctx, root, tx, p)
 		} else if p.FolderMove != nil {
@@ -523,12 +534,16 @@ func (s *Service) Apply(ctx context.Context, id string) (Plan, error) {
 			return p, e
 		}
 	}
-	var count int
-	if e = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM organization_plans WHERE (state IN ('queued','running') OR (state='failed' AND `+unsafeOrganizationFailure+`)) AND id<>?`, id).Scan(&count); e != nil {
-		return p, e
+	if permanent {
+		e = ensureDeletionQueueAvailable(ctx, tx, p, requireActive)
+	} else {
+		var count int
+		if e = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM organization_plans WHERE (state IN ('queued','running') OR (state='failed' AND `+unsafeOrganizationFailure+`)) AND id<>?`, id).Scan(&count); e == nil && count != 0 {
+			e = s.busyProblem(ctx, "apply again")
+		}
 	}
-	if count != 0 {
-		return p, s.busyProblem(ctx, "apply again")
+	if e != nil {
+		return p, e
 	}
 	if _, e = tx.ExecContext(ctx, `UPDATE organization_plans SET state='queued',message='',updated_at=unixepoch() WHERE id=? AND state IN ('review','failed')`, id); e != nil {
 		return p, e
@@ -661,6 +676,32 @@ func (s *Service) Run(ctx context.Context) {
 		}
 	}
 }
+
+// nextOrganizationPlan chooses durable work without materializing an
+// unbounded queue. Interrupted non-cleanup work resumes first. A queued job
+// then runs before the next track-cleanup video, so an unrelated deletion is
+// not starved behind a library-wide cleanup batch. The media write gate still
+// serializes every filesystem operation.
+func (s *Service) nextOrganizationPlan(ctx context.Context) (string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM organization_plans WHERE state IN ('queued','running') ORDER BY CASE WHEN state='running' AND json_extract(snapshot,'$.track_cleanup') IS NULL THEN 0 WHEN state='queued' THEN 1 ELSE 2 END,created_at,id`)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			return "", err
+		}
+		// A terminal-write failure leaves the durable row running. Never execute
+		// that plan twice; continue to the next independently recoverable job.
+		if !s.degraded[id] {
+			return id, nil
+		}
+	}
+	return "", rows.Err()
+}
+
 func (s *Service) Tick(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -674,31 +715,22 @@ func (s *Service) Tick(ctx context.Context) error {
 		return nil
 	}
 	var id string
-	// Plans whose terminal failure could not be persisted are skipped so a
-	// bookkeeping failure never causes a second execution (RS-0004). The
-	// claim cursor and the ordering must agree on the same column: ordering
-	// by created_at while comparing string ids let a degraded plan's random
-	// hex id starve every queued plan whose id sorted below it (NEW-B3).
-	cursor := ""
 	for {
-		e := s.db.QueryRowContext(ctx, `SELECT id FROM organization_plans WHERE state IN ('queued','running') AND id>? ORDER BY id LIMIT 1`, cursor).Scan(&id)
-		if errors.Is(e, sql.ErrNoRows) {
-			// An automatic title update is queued inline so it can run in this
-			// same tick: with the in-place fast path each file is seconds, and
-			// waiting a tick per file would dominate the run time.
-			queued, qe := s.queueRegisteredTitle(ctx)
-			if qe != nil || !queued {
-				return qe
-			}
-			continue
-		}
+		var e error
+		id, e = s.nextOrganizationPlan(ctx)
 		if e != nil {
 			return e
 		}
-		if !s.degraded[id] {
+		if id != "" {
 			break
 		}
-		cursor = id
+		// An automatic title update is queued inline so it can run in this
+		// same tick: with the in-place fast path each file is seconds, and
+		// waiting a tick per file would dominate the run time.
+		queued, qe := s.queueRegisteredTitle(ctx)
+		if qe != nil || !queued {
+			return qe
+		}
 	}
 	p, e := s.Plan(ctx, id)
 	if e != nil {
