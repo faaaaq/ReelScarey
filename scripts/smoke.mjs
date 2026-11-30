@@ -130,9 +130,18 @@ try {
   const before = await (await authenticated('/api/v1/settings')).json()
   const saved = await authenticated('/api/v1/settings', {
     method: 'PUT', headers: { Origin: base },
-    body: JSON.stringify({ library_name: 'Restart verification', movie_folder: 'Features', series_folder: 'TV', revision: before.revision }),
+    body: JSON.stringify({ library_name: 'Restart verification', movie_folder: before.movie_folder, series_folder: before.series_folder, revision: before.revision }),
   })
   assert.equal(saved.status, 200)
+  // A library's folder is the only setting that decides where its files live,
+  // so relocate the movies library through the library settings.
+  const libraries = await (await authenticated('/api/v1/organization')).json()
+  const moved = libraries.libraries.map((library) => library.key === 'movies' ? { ...library, folder: 'Features' } : library)
+  const relocated = await authenticated('/api/v1/organization', {
+    method: 'PUT', headers: { Origin: base },
+    body: JSON.stringify({ revision: libraries.revision, libraries: moved }),
+  })
+  assert.equal(relocated.status, 200)
   await mkdir(path.join(env.REELSCAREY_MEDIA_DIR, 'Features'))
   const scanStart = await authenticated('/api/v1/library/imports', { method: 'POST', body: JSON.stringify({ kind: 'movie' }) })
   assert.equal(scanStart.status, 202)

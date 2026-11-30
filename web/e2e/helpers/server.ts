@@ -57,6 +57,11 @@ export class ServerFixture {
     for (const dir of [this.configDir, this.mediaDir, this.downloadsDir]) {
       mkdirSync(dir, { recursive: true });
     }
+    // The built-in libraries own these folders, and a scan refuses a root that
+    // does not exist yet, so create them the way a first run would.
+    for (const folder of ["Movies", "TV Shows", "Anime"]) {
+      mkdirSync(path.join(this.mediaDir, folder), { recursive: true });
+    }
   }
 
   static async create(label: string): Promise<ServerFixture> {

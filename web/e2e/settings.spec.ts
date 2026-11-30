@@ -23,8 +23,9 @@ test.describe.serial("Scenario D: settings", () => {
     await login(page, server);
     await page.goto(server.url("/settings/general"));
     await expect(page.getByLabel("Library name")).toHaveValue("My library");
-    await expect(page.getByLabel("Movie folder")).toHaveValue("Movies");
-    await expect(page.getByLabel("TV folder")).toHaveValue("TV Shows");
+    // Library folders belong to the libraries page, not to General settings.
+    await expect(page.getByLabel("Movie folder")).toHaveCount(0);
+    await expect(page.getByLabel("TV folder")).toHaveCount(0);
   });
 
   test("editing a value saves it with success feedback", async ({ page }) => {
@@ -44,14 +45,14 @@ test.describe.serial("Scenario D: settings", () => {
   test("invalid input shows an error and is not saved", async ({ page }) => {
     await login(page, server);
     await page.goto(server.url("/settings/general"));
-    await page.getByLabel("Movie folder").fill("NUL");
+    await page.getByLabel("Library name").fill("");
     await page.getByRole("button", { name: "Save Changes" }).click();
     await expect(
-      page.getByText(/Movie folder must start with a letter or number/),
+      page.getByText(/Library name must contain 1–80 characters/),
     ).toBeVisible();
     await expect(page.getByText("Preferences saved.")).toHaveCount(0);
     // Reload: the invalid value was never persisted.
     await page.reload();
-    await expect(page.getByLabel("Movie folder")).toHaveValue("Movies");
+    await expect(page.getByLabel("Library name")).toHaveValue("E2E Library");
   });
 });
