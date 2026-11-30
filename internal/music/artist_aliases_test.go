@@ -166,21 +166,30 @@ func TestConsolidateArtistAliasesReorganizesMergedFiles(t *testing.T) {
 	}
 	from := filepath.Join(mediaDir, "Music", "(hed) Planet Earth", "Insomnia", "01 Insomnia.flac")
 	to := filepath.Join(mediaDir, "Music", "(hed) p.e", "Insomnia", "01 Insomnia.flac")
-	if err := os.MkdirAll(filepath.Dir(from), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(from, []byte("audio"), 0o644); err != nil {
-		t.Fatal(err)
+	// The survivor's own file is registered under "(hed) p.e." with a trailing
+	// dot, which is not the canonical folder, so it moves too.
+	ownFrom := filepath.Join(mediaDir, "Music", "(hed) p.e.", "Evolution", "01 The Higher Crown.flac")
+	ownTo := filepath.Join(mediaDir, "Music", "(hed) p.e", "Evolution", "01 The Higher Crown.flac")
+	for _, path := range []string{from, ownFrom} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("audio"), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	report, err := NewService(db, mediaDir).ConsolidateArtistAliases(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(report.Merged) != 1 || report.Reorganized != 1 || len(report.ReorganizeFailures) != 0 {
+	if len(report.Merged) != 1 || report.Reorganized != 2 || len(report.ReorganizeFailures) != 0 {
 		t.Fatalf("unexpected report: %+v", report)
 	}
 	if _, err := os.Stat(to); err != nil {
 		t.Fatalf("file was not moved into the surviving folder: %v", err)
+	}
+	if _, err := os.Stat(ownTo); err != nil {
+		t.Fatalf("survivor file was not moved to the canonical folder: %v", err)
 	}
 	if _, err := os.Stat(from); !os.IsNotExist(err) {
 		t.Fatalf("merged-away folder still holds the file: %v", err)
@@ -302,6 +311,53 @@ func TestConsolidateArtistAliasesMergesStubAlbumTrack(t *testing.T) {
 	}
 	if tracks != 2 || files != 2 {
 		t.Fatalf("tracks=%d files=%d; want the stub track dropped and both files on the survivor", tracks, files)
+	}
+}
+
+func TestConsolidateArtistAliasesReorganizesIdenticalNames(t *testing.T) {
+	ctx := context.Background()
+	mediaDir := t.TempDir()
+	db, err := database.Open(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	// Both rows are named "(hed) p.e.", so comparing merged-away names finds
+	// nothing to move even though the file sits under an album-credit folder.
+	if _, err := db.Exec(`INSERT INTO music_artists(id,musicbrainz_id,name,created_at,updated_at)
+		VALUES(2,'local-artist:hedpe','(hed) p.e.',1,1),(3,'local-artist:hedplanetearth','(hed) p.e.',1,1);
+		INSERT INTO music_albums(id,artist_id,musicbrainz_id,title,created_at,updated_at)
+		VALUES(4,2,'local-album:insomnia','Insomnia',1,1),(14,3,'local-album:stub','Insomnia',1,1);
+		INSERT INTO music_tracks(id,album_id,disc,number,title,created_at,updated_at)
+		VALUES(35,4,1,1,'Madhouse',1,1),(142,14,1,1,'Madhouse',1,1);
+		INSERT INTO music_files(id,artist_id,album_id,track_id,root,relative_path,size_bytes,imported_at)
+		VALUES(95,3,14,142,'Music','Music/(hed) Planet Earth/Insomnia/01 Madhouse.flac',1,1)`); err != nil {
+		t.Fatal(err)
+	}
+	from := filepath.Join(mediaDir, "Music", "(hed) Planet Earth", "Insomnia", "01 Madhouse.flac")
+	to := filepath.Join(mediaDir, "Music", "(hed) p.e", "Insomnia", "01 Madhouse.flac")
+	if err := os.MkdirAll(filepath.Dir(from), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(from, []byte("audio"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	report, err := NewService(db, mediaDir).ConsolidateArtistAliases(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Merged) != 1 || report.Reorganized != 1 || len(report.ReorganizeFailures) != 0 {
+		t.Fatalf("unexpected report: %+v", report)
+	}
+	if _, err := os.Stat(to); err != nil {
+		t.Fatalf("file was not moved into the surviving folder: %v", err)
+	}
+	var relative string
+	if err := db.QueryRow(`SELECT relative_path FROM music_files WHERE id=95`).Scan(&relative); err != nil {
+		t.Fatal(err)
+	}
+	if relative != "Music/(hed) p.e/Insomnia/01 Madhouse.flac" {
+		t.Fatalf("registered path = %q", relative)
 	}
 }
 

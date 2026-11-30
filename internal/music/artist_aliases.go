@@ -296,25 +296,20 @@ func (s *Store) mergeArtistAliasGroup(ctx context.Context, artists []artistAlias
 }
 
 // reorganizeMergedArtistFiles moves registered files that still sit under a
-// merged-away artist's folder into the surviving artist's folder. Only the
-// standard root/artist/album/file layout is touched, only when the artist
-// segment is exactly the merged-away name, and only when the destination is
+// folder other than the surviving artist's into that folder. Only the standard
+// root/artist/album/file layout is touched, and only when the destination is
 // free. Anything else is reported and left in place rather than rewritten.
+//
+// The folder is compared against the survivor's own name rather than against
+// the merged-away names: two rows can carry the identical name and still hold
+// files under different folders, because the folder came from the album's
+// artist credit at import time. Comparing names alone left those files behind.
 func (s *Service) reorganizeMergedArtistFiles(ctx context.Context, merged ArtistAliasMerge) (int, []string) {
-	if s.mediaDir == "" || len(merged.MergedNames) == 0 {
+	if s.mediaDir == "" {
 		return 0, nil
 	}
 	want := safeName(merged.Name)
 	if want == "" || want == "Unknown" {
-		return 0, nil
-	}
-	losers := map[string]bool{}
-	for _, name := range merged.MergedNames {
-		if folder := safeName(name); folder != "" && folder != want {
-			losers[folder] = true
-		}
-	}
-	if len(losers) == 0 {
 		return 0, nil
 	}
 	rows, err := s.store.db.QueryContext(ctx, `SELECT id,relative_path FROM music_files WHERE artist_id=? ORDER BY id`, merged.SurvivorID)
@@ -335,7 +330,7 @@ func (s *Service) reorganizeMergedArtistFiles(ctx context.Context, merged Artist
 			return 0, []string{err.Error()}
 		}
 		segments := strings.Split(filepath.ToSlash(relative), "/")
-		if len(segments) < 4 || !losers[segments[1]] {
+		if len(segments) < 4 || segments[1] == want {
 			continue
 		}
 		next := append([]string{segments[0], want}, segments[2:]...)
@@ -360,7 +355,23 @@ func (s *Service) reorganizeMergedArtistFiles(ctx context.Context, merged Artist
 			failures = append(failures, err.Error())
 			break
 		}
-		if _, err := root.Stat(filepath.FromSlash(move.to)); err == nil {
+		source, err := root.Stat(filepath.FromSlash(move.from))
+		if err != nil {
+			failures = append(failures, move.from+": "+err.Error())
+			continue
+		}
+		if destination, err := root.Stat(filepath.FromSlash(move.to)); err == nil {
+			// A case- or dot-insensitive filesystem resolves both segments to
+			// the same file, so there is nothing to move and only the row is
+			// stale.
+			if os.SameFile(source, destination) {
+				if _, err := s.store.db.ExecContext(ctx, `UPDATE music_files SET relative_path=? WHERE id=?`, move.to, move.id); err != nil {
+					failures = append(failures, move.from+": "+err.Error())
+					continue
+				}
+				moved++
+				continue
+			}
 			failures = append(failures, move.from+": destination already exists")
 			continue
 		}
