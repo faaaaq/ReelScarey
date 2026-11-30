@@ -174,13 +174,19 @@ func (s *Store) mergeArtistAliasGroup(ctx context.Context, artists []artistAlias
 	placeholders := artistAliasPlaceholders(len(ids))
 	args := artistAliasArgs(ids)
 
+	// A scan in 'scanning' is actively inserting rows and could re-create the
+	// merged-away artist mid-transaction, so it blocks the merge. A scan in
+	// 'review' only holds rows for the owner to accept, and those rows are
+	// re-pointed to the survivor below in this same transaction, so it does
+	// not. Blocking on 'review' left an abandoned review scan stopping every
+	// duplicate merge indefinitely.
 	var active int
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM music_scan_files f JOIN music_scans s ON s.id=f.scan_id
-		WHERE s.state IN ('scanning','review') AND f.artist_id IN (`+placeholders+`)`, args...).Scan(&active); err != nil {
+		WHERE s.state='scanning' AND f.artist_id IN (`+placeholders+`)`, args...).Scan(&active); err != nil {
 		return ArtistAliasMerge{}, "", err
 	}
 	if active > 0 {
-		return ArtistAliasMerge{}, "an active or awaiting-review scan references these artists", nil
+		return ArtistAliasMerge{}, "a running scan references these artists", nil
 	}
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM music_edit_jobs j JOIN music_edit_files e ON e.job_id=j.id
 		JOIN music_files f ON f.id=e.music_file_id WHERE j.state='running' AND f.artist_id IN (`+placeholders+`)`, args...).Scan(&active); err != nil {

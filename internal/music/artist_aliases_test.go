@@ -235,6 +235,38 @@ func TestConsolidateArtistAliasesMergesOverlappingAlbums(t *testing.T) {
 	}
 }
 
+func TestConsolidateArtistAliasesMergesThroughReviewScan(t *testing.T) {
+	ctx := context.Background()
+	db, err := database.Open(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	// A review scan only holds rows for the owner to accept, and the merge
+	// re-points them, so it must not block the merge the way a live scan does.
+	if _, err := db.Exec(`INSERT INTO music_artists(id,musicbrainz_id,name,created_at,updated_at)
+		VALUES(3,'local-artist:hedpe','(hed) p.e.',1,1),(4,'local-artist:hedplanetearth','(hed) Planet Earth',1,1);
+		INSERT INTO music_scans(id,root,state,created_at,updated_at) VALUES(1,'Music','review',1,1);
+		INSERT INTO music_scan_files(scan_id,relative_path,size_bytes,modified_at,artist_id,state,created_at,updated_at)
+		VALUES(1,'song.flac',1,1,4,'matched',1,1)`); err != nil {
+		t.Fatal(err)
+	}
+	report, err := NewService(db, t.TempDir()).ConsolidateArtistAliases(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Merged) != 1 || len(report.Skipped) != 0 {
+		t.Fatalf("review scan blocked the merge: %+v", report)
+	}
+	var artistID int64
+	if err := db.QueryRow(`SELECT artist_id FROM music_scan_files WHERE scan_id=1`).Scan(&artistID); err != nil {
+		t.Fatal(err)
+	}
+	if artistID != 3 {
+		t.Fatalf("scan file still points at %d; want the survivor 3", artistID)
+	}
+}
+
 func TestConsolidateArtistAliasesPreservesCatalogReferences(t *testing.T) {
 	ctx := context.Background()
 	db, err := database.Open(ctx, t.TempDir())
@@ -370,8 +402,8 @@ func TestConsolidateArtistAliasesSkipsUnsafeGroups(t *testing.T) {
 				VALUES(1,1,1,1,'One',1,1),(2,2,1,1,'One',1,1);`,
 		},
 		{
-			name: "awaiting review scan",
-			setup: `INSERT INTO music_scans(id,root,state,created_at,updated_at) VALUES(1,'Music','review',1,1);
+			name: "running scan",
+			setup: `INSERT INTO music_scans(id,root,state,created_at,updated_at) VALUES(1,'Music','scanning',1,1);
 				INSERT INTO music_scan_files(scan_id,relative_path,size_bytes,modified_at,artist_id,state,created_at,updated_at)
 				VALUES(1,'song.flac',1,1,4,'matched',1,1);`,
 		},
