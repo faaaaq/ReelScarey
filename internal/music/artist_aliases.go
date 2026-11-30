@@ -474,41 +474,18 @@ func mergeArtistAlbums(ctx context.Context, tx *sql.Tx, ids []int64) (string, er
 				survivor = albums[index]
 			}
 		}
-		positions := map[string]int64{}
-		for _, index := range members {
-			trackRows, err := tx.QueryContext(ctx, `SELECT disc,number FROM music_tracks WHERE album_id=?`, albums[index].id)
-			if err != nil {
-				return "", err
-			}
-			for trackRows.Next() {
-				var disc, number int
-				if err := trackRows.Scan(&disc, &number); err != nil {
-					trackRows.Close()
-					return "", err
-				}
-				key := fmt.Sprintf("%d:%d", disc, number)
-				if previous, ok := positions[key]; ok && previous != albums[index].id {
-					trackRows.Close()
-					return fmt.Sprintf("album %q holds conflicting track positions", survivor.title), nil
-				}
-				positions[key] = albums[index].id
-			}
-			if err := trackRows.Err(); err != nil {
-				trackRows.Close()
-				return "", err
-			}
-			if err := trackRows.Close(); err != nil {
-				return "", err
-			}
-		}
 		merged := survivor
 		for _, index := range members {
 			loser := albums[index]
 			if loser.id == survivor.id {
 				continue
 			}
+			if skip, err := mergeAlbumTracks(ctx, tx, survivor.id, loser.id); err != nil {
+				return "", err
+			} else if skip != "" {
+				return skip, nil
+			}
 			for _, statement := range []string{
-				`UPDATE music_tracks SET album_id=? WHERE album_id=?`,
 				`UPDATE music_files SET album_id=? WHERE album_id=?`,
 				`UPDATE music_scan_files SET album_id=? WHERE album_id=?`,
 				`UPDATE music_upgrade_items SET album_id=? WHERE album_id=?`,
@@ -551,6 +528,87 @@ func mergeArtistAlbums(ctx context.Context, tx *sql.Tx, ids []int64) (string, er
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE music_albums SET primary_type=?,secondary_types=?,year=?,release_date=?,cover_url=?,monitored=?,status=?,created_at=?,updated_at=unixepoch() WHERE id=?`,
 			merged.primary, merged.secondary, merged.year, merged.release, merged.cover, merged.monitored, merged.status, merged.createdAt, survivor.id); err != nil {
+			return "", err
+		}
+	}
+	return "", nil
+}
+
+// mergeAlbumTracks moves the loser album's tracks onto the survivor. A track
+// that lands on a position the survivor already holds is the same track when
+// the folded titles agree, so its files follow it to the survivor's row and the
+// duplicate row is dropped; a different title means the two releases disagree
+// about their own contents, so the group is skipped for manual review.
+func mergeAlbumTracks(ctx context.Context, tx *sql.Tx, survivorID, loserID int64) (string, error) {
+	existing := map[string]int64{}
+	rows, err := tx.QueryContext(ctx, `SELECT id,disc,number,title FROM music_tracks WHERE album_id=?`, survivorID)
+	if err != nil {
+		return "", err
+	}
+	for rows.Next() {
+		var id int64
+		var disc, number int
+		var title string
+		if err := rows.Scan(&id, &disc, &number, &title); err != nil {
+			rows.Close()
+			return "", err
+		}
+		existing[fmt.Sprintf("%d:%d", disc, number)] = id
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return "", err
+	}
+	if err := rows.Close(); err != nil {
+		return "", err
+	}
+	type loserTrack struct {
+		id     int64
+		disc   int
+		number int
+		title  string
+	}
+	var tracks []loserTrack
+	rows, err = tx.QueryContext(ctx, `SELECT id,disc,number,title FROM music_tracks WHERE album_id=? ORDER BY id`, loserID)
+	if err != nil {
+		return "", err
+	}
+	for rows.Next() {
+		var track loserTrack
+		if err := rows.Scan(&track.id, &track.disc, &track.number, &track.title); err != nil {
+			rows.Close()
+			return "", err
+		}
+		tracks = append(tracks, track)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return "", err
+	}
+	if err := rows.Close(); err != nil {
+		return "", err
+	}
+	for _, track := range tracks {
+		key := fmt.Sprintf("%d:%d", track.disc, track.number)
+		survivorTrack, taken := existing[key]
+		if !taken {
+			if _, err := tx.ExecContext(ctx, `UPDATE music_tracks SET album_id=? WHERE id=?`, survivorID, track.id); err != nil {
+				return "", err
+			}
+			existing[key] = track.id
+			continue
+		}
+		var survivorTitle string
+		if err := tx.QueryRowContext(ctx, `SELECT title FROM music_tracks WHERE id=?`, survivorTrack).Scan(&survivorTitle); err != nil {
+			return "", err
+		}
+		if compactMatchName(survivorTitle) != compactMatchName(track.title) {
+			return fmt.Sprintf("album tracks disagree at disc %d track %d (%q and %q)", track.disc, track.number, survivorTitle, track.title), nil
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE music_files SET track_id=? WHERE track_id=?`, survivorTrack, track.id); err != nil {
+			return "", err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM music_tracks WHERE id=?`, track.id); err != nil {
 			return "", err
 		}
 	}

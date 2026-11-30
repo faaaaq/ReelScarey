@@ -267,6 +267,44 @@ func TestConsolidateArtistAliasesMergesThroughReviewScan(t *testing.T) {
 	}
 }
 
+func TestConsolidateArtistAliasesMergesStubAlbumTrack(t *testing.T) {
+	ctx := context.Background()
+	db, err := database.Open(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	// Album 2 is a one-track stub of album 1: same title, same position, same
+	// track title. It must merge instead of blocking the artist merge.
+	if _, err := db.Exec(`INSERT INTO music_artists(id,musicbrainz_id,name,created_at,updated_at)
+		VALUES(3,'local-artist:hedpe','(hed) p.e.',1,1),(4,'local-artist:hedplanetearth','(hed) Planet Earth',1,1);
+		INSERT INTO music_albums(id,artist_id,musicbrainz_id,title,created_at,updated_at)
+		VALUES(1,3,'local-album:one','Insomnia',1,1),(2,4,'local-album:two','Insomnia',1,1);
+		INSERT INTO music_tracks(id,album_id,disc,number,title,created_at,updated_at)
+		VALUES(1,1,1,1,'Madhouse',1,1),(2,1,1,2,'Game Over',1,1),(3,2,1,1,'Madhouse',1,1);
+		INSERT INTO music_files(id,artist_id,album_id,track_id,root,relative_path,size_bytes,imported_at)
+		VALUES(1,3,1,1,'Music','one.flac',1,1),(2,4,2,3,'Music','two.flac',1,1)`); err != nil {
+		t.Fatal(err)
+	}
+	report, err := NewService(db, t.TempDir()).ConsolidateArtistAliases(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Merged) != 1 || len(report.Skipped) != 0 {
+		t.Fatalf("stub album blocked the merge: %+v", report)
+	}
+	var tracks, files int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM music_tracks WHERE album_id=1`).Scan(&tracks); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(`SELECT COUNT(*) FROM music_files WHERE track_id=1`).Scan(&files); err != nil {
+		t.Fatal(err)
+	}
+	if tracks != 2 || files != 2 {
+		t.Fatalf("tracks=%d files=%d; want the stub track dropped and both files on the survivor", tracks, files)
+	}
+}
+
 func TestConsolidateArtistAliasesPreservesCatalogReferences(t *testing.T) {
 	ctx := context.Background()
 	db, err := database.Open(ctx, t.TempDir())
@@ -399,7 +437,7 @@ func TestConsolidateArtistAliasesSkipsUnsafeGroups(t *testing.T) {
 			setup: `INSERT INTO music_albums(id,artist_id,musicbrainz_id,title,created_at,updated_at)
 				VALUES(1,3,'local-album:one','Evolution',1,1),(2,4,'local-album:two','Evolution',1,1);
 				INSERT INTO music_tracks(id,album_id,disc,number,title,created_at,updated_at)
-				VALUES(1,1,1,1,'One',1,1),(2,2,1,1,'One',1,1);`,
+				VALUES(1,1,1,1,'One',1,1),(2,2,1,1,'Different Song',1,1);`,
 		},
 		{
 			name: "running scan",
