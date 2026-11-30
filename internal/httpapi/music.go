@@ -1348,6 +1348,23 @@ func (s *Server) musicScanAlbumLookup(w http.ResponseWriter, r *http.Request) {
 		send(w, 200, album)
 		return
 	}
+	// A loose track usually has no known album, so an artist and title search
+	// is offered alongside the album search. It resolves the album through the
+	// recordings credited to that artist instead of guessing an album name.
+	if album := strings.TrimSpace(query.Get("album")); album == "" {
+		artist, title := strings.TrimSpace(query.Get("artist")), strings.TrimSpace(query.Get("title"))
+		if artist == "" || title == "" {
+			fail(w, 400, "invalid_music", "Search by album, or by artist and title.")
+			return
+		}
+		items, complete, err := s.music.SearchScanRecordings(r.Context(), artist, title)
+		if err != nil {
+			s.musicError(w, err)
+			return
+		}
+		send(w, 200, map[string]any{"items": items, "complete": complete})
+		return
+	}
 	items, complete, err := search(r.Context(), query.Get("album"))
 	if err != nil {
 		s.musicError(w, err)
@@ -1355,7 +1372,6 @@ func (s *Server) musicScanAlbumLookup(w http.ResponseWriter, r *http.Request) {
 	}
 	send(w, 200, map[string]any{"items": items, "complete": complete})
 }
-
 func (s *Server) musicScanCorrections(w http.ResponseWriter, r *http.Request) {
 	if s.music == nil {
 		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")

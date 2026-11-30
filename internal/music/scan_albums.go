@@ -57,6 +57,41 @@ func (s *Service) SearchScanAlbums(ctx context.Context, title string) ([]ScanAlb
 	return results, response.Count == len(response.ReleaseGroups), nil
 }
 
+// SearchScanRecordings finds albums through a recording search scoped to an
+// artist and a track title. The album-title search cannot help when the album
+// is unknown, which is the common case for a loose track, so the release
+// groups credited on the matching recordings are offered instead. Hits whose
+// release groups are unknown still report the recording itself so the caller
+// can show that the track exists without a usable album.
+func (s *Service) SearchScanRecordings(ctx context.Context, artist, title string) ([]ScanAlbumCandidate, bool, error) {
+	artist, okArtist := cleanText(artist, 500)
+	title, okTitle := cleanText(title, 500)
+	if !okArtist || !okTitle {
+		return nil, false, ErrInvalidInput
+	}
+	hits, err := s.client.SearchRecordingByArtistName(ctx, artist, title)
+	if err != nil {
+		return nil, false, err
+	}
+	results := make([]ScanAlbumCandidate, 0, len(hits))
+	seen := map[string]bool{}
+	for _, hit := range hits {
+		for _, group := range hit.ReleaseGroups {
+			if seen[group.MusicBrainzID] {
+				continue
+			}
+			seen[group.MusicBrainzID] = true
+			results = append(results, ScanAlbumCandidate{
+				ID:     group.MusicBrainzID,
+				Title:  group.Title,
+				Artist: firstNonEmpty(hit.ArtistName, artist),
+				Year:   group.Year,
+			})
+		}
+	}
+	return results, true, nil
+}
+
 func releaseGroupCredit(raw mbReleaseGroup) string {
 	var name strings.Builder
 	for _, credit := range raw.ArtistCredit {

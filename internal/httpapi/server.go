@@ -177,6 +177,7 @@ type MusicService interface {
 	RestoreAlbumMetadataField(context.Context, int64, string) (music.AlbumRefreshResult, error)
 	RefreshLibraryMetadataBatch(context.Context, int64) (music.LibraryRefreshResult, error)
 	ConsolidateArtistAliases(context.Context) (music.ArtistAliasReport, error)
+	SearchScanRecordings(context.Context, string, string) ([]music.ScanAlbumCandidate, bool, error)
 	Album(context.Context, int64) (music.AlbumDetails, error)
 	ServerAlbum(context.Context, int64) (music.AlbumDetails, error)
 	ServerSong(context.Context, int64) (music.ServerSong, error)

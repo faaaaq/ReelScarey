@@ -296,9 +296,16 @@ function InlineCandidates({
   const [items, setItems] = useState<InlineAlbumCandidate[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const query = file.tag_album || file.tag_title;
+  // A loose track usually has no known album, so the artist and title are the
+  // evidence that actually exists. The album is only used when the tags carry
+  // one and the artist is missing.
+  const artist = file.tag_artist || file.tag_album_artist;
+  const title = file.tag_title;
+  const album = file.tag_album;
+  const params: Record<string, string> | null =
+    artist && title ? { artist, title } : album ? { album } : null;
   async function load() {
-    if (busy || !query) return;
+    if (busy || !params) return;
     setBusy(true);
     setError("");
     try {
@@ -306,7 +313,7 @@ function InlineCandidates({
         items: InlineAlbumCandidate[];
         complete: boolean;
       }>(
-        `/library/music/scans/${scanID}/corrections?${new URLSearchParams({ album: query })}`,
+        `/library/music/scans/${scanID}/corrections?${new URLSearchParams(params)}`,
         { signal: AbortSignal.timeout(35000) },
       );
       setItems(data.items.slice(0, 3));
@@ -316,7 +323,8 @@ function InlineCandidates({
       setBusy(false);
     }
   }
-  if (!query) return null;
+  if (!params) return null;
+  const label = artist && title ? `${title} by ${artist}` : album;
   return (
     <div className="mus-inline-candidates">
       {items === null ? (
@@ -326,11 +334,11 @@ function InlineCandidates({
           disabled={busy || disabled}
           onClick={() => void load()}
         >
-          {busy ? "Searching…" : "Find candidates"}
+          {busy ? "Searching..." : "Find candidates"}
         </Button>
       ) : items.length === 0 ? (
         <span className="rs-muted rs-small">
-          No catalog album matched “{query}”.
+          No catalog album matched "{label}".
         </span>
       ) : (
         <span className="mus-candidate-list">

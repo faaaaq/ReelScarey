@@ -347,6 +347,68 @@ describe("music import", () => {
     );
   });
 
+  it("searches by artist and title when the album is unknown", async () => {
+    const loose = {
+      ...unresolved,
+      id: 13,
+      relative_path: "Music/2Pac/Special 2 Pac/2Pac - Thugs Mansion.mp3",
+      tag_artist: "2Pac",
+      tag_album: "",
+      tag_title: "Thugs Mansion",
+    };
+    const fetch = mockFetch((path, options) => {
+      if (path === "/api/v1/library/music/scans" && !options?.method) {
+        return Response.json({ items: [scan], page: 1, total: 1, limit: 20 });
+      }
+      if (path === "/api/v1/library/music/scans/1" && !options?.method) {
+        return Response.json({
+          scan,
+          items: [loose],
+          page: 1,
+          total: 1,
+          limit: 100,
+        });
+      }
+      if (path.endsWith("/corrections")) {
+        return Response.json({
+          items: [
+            {
+              id: "3f5d1a1e-0000-4000-8000-000000000001",
+              title: "Special 2 Pac",
+              artist: "2Pac",
+              year: 1997,
+            },
+          ],
+          complete: true,
+        });
+      }
+      return undefined;
+    });
+
+    render(
+      <Theme>
+        <MemoryRouter initialEntries={["/music/import"]}>
+          <MusicImport />
+        </MemoryRouter>
+      </Theme>,
+    );
+
+    expect(
+      await screen.findByRole("table", { name: "Scanned music files" }),
+    ).toBeVisible();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Find candidates" }),
+    );
+    expect(
+      await screen.findByRole("button", { name: "Special 2 Pac (1997)" }),
+    ).toBeVisible();
+    expect(
+      fetch.mock.calls.some(([url]) =>
+        url.endsWith("/corrections?artist=2Pac&title=Thugs+Mansion"),
+      ),
+    ).toBe(true);
+  });
+
   it("discovers catalog entries for selected unresolved files", async () => {
     const fetch = mockFetch((path, options) => {
       if (path === "/api/v1/library/music/scans" && !options?.method) {

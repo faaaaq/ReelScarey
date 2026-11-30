@@ -348,6 +348,10 @@ func (f *fakeMusic) ConsolidateArtistAliases(context.Context) (music.ArtistAlias
 	return music.ArtistAliasReport{}, f.err
 }
 
+func (f *fakeMusic) SearchScanRecordings(context.Context, string, string) ([]music.ScanAlbumCandidate, bool, error) {
+	return []music.ScanAlbumCandidate{{ID: "3f5d1a1e-0000-4000-8000-000000000001", Title: "Special 2 Pac", Artist: "2Pac"}}, true, f.err
+}
+
 func (f *fakeMusic) AlbumImage(context.Context, int64) (music.Artwork, error) {
 	return fakeArtwork(f.artworkPath, f.err)
 }
@@ -1285,6 +1289,16 @@ func TestMusicScanCorrectionRoutes(t *testing.T) {
 	}
 	if out := request(handler, "GET", route+"?source=itunes&album=Space+Coast", "", session, false); out.Code != 200 || !strings.Contains(out.Body.String(), `"title":"Space Coast"`) {
 		t.Fatal("iTunes album search", out.Code, out.Body.String())
+	}
+	// A loose track has no known album, so artist and title must be enough.
+	if out := request(handler, "GET", route+"?artist=2Pac&title=Thugs+Mansion", "", session, false); out.Code != 200 || !strings.Contains(out.Body.String(), `"title":"Special 2 Pac"`) {
+		t.Fatal("artist and title recording search", out.Code, out.Body.String())
+	}
+	if out := request(handler, "GET", route+"?artist=2Pac", "", session, false); out.Code != 400 {
+		t.Fatal("artist without title", out.Code)
+	}
+	if out := request(handler, "GET", route, "", session, false); out.Code != 400 {
+		t.Fatal("empty search", out.Code)
 	}
 	if out := request(handler, "POST", route, `{"reviewed":true}`, session, false); out.Code != 403 {
 		t.Fatal("correction without CSRF", out.Code)
