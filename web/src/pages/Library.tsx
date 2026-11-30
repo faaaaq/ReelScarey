@@ -932,6 +932,13 @@ export function Library({ kind }: { kind: "movie" | "series" | "anime" }) {
           </p>
         )}
 
+        {kind !== "movie" && (
+          <MonitorAllFutureEpisodes
+            category={kind === "anime" ? "anime" : "standard"}
+            onDone={reload}
+          />
+        )}
+        {kind === "anime" && <AnimeDubSettings />}
         {canSelect && ready && items.length > 0 && (
           <div className="lib-select-bar" aria-label="Selection">
             <div className="lib-select-summary">
@@ -1022,13 +1029,6 @@ export function Library({ kind }: { kind: "movie" | "series" | "anime" }) {
             </div>
           </div>
         )}
-        {kind !== "movie" && (
-          <MonitorAllFutureEpisodes
-            category={kind === "anime" ? "anime" : "standard"}
-            onDone={reload}
-          />
-        )}
-        {kind === "anime" && <AnimeDubSettings />}
       </PageBody>
     </>
   );

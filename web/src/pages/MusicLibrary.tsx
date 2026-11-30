@@ -484,45 +484,6 @@ export function MusicLibrary() {
           </nav>
         )}
 
-        {selecting && ready && shownIDs.length > 0 && (
-          <div className="lib-select-bar" aria-label="Selection">
-            <div className="lib-select-summary">
-              <label className="lib-select-page">
-                <input
-                  type="checkbox"
-                  checked={selected.length === shownIDs.length}
-                  onChange={(event) =>
-                    setSelected(event.target.checked ? shownIDs : [])
-                  }
-                />
-                Select all shown
-              </label>
-              <strong>{selected.length} selected</strong>
-              {view === "tracks" && selected.length > 0 && (
-                <Button
-                  size="1"
-                  disabled={selected.length > musicTrackEditLimit}
-                  onClick={() =>
-                    setEditor({ kind: "tracks", ids: selected, label: "" })
-                  }
-                >
-                  Edit selected
-                </Button>
-              )}
-              {selected.length > 0 && (
-                <LibraryDeletion
-                  selection={view}
-                  ids={selected}
-                  label={`Delete selected (${selected.length})`}
-                  onDone={() => {
-                    setSelected([]);
-                    reload();
-                  }}
-                />
-              )}
-            </div>
-          </div>
-        )}
         <RequestState
           loading={activeResource.loading}
           error={activeResource.error}
@@ -699,6 +660,45 @@ export function MusicLibrary() {
               />
             )}
           </footer>
+        )}
+        {selecting && ready && shownIDs.length > 0 && (
+          <div className="lib-select-bar" aria-label="Selection">
+            <div className="lib-select-summary">
+              <label className="lib-select-page">
+                <input
+                  type="checkbox"
+                  checked={selected.length === shownIDs.length}
+                  onChange={(event) =>
+                    setSelected(event.target.checked ? shownIDs : [])
+                  }
+                />
+                Select all shown
+              </label>
+              <strong>{selected.length} selected</strong>
+              {view === "tracks" && selected.length > 0 && (
+                <Button
+                  size="1"
+                  disabled={selected.length > musicTrackEditLimit}
+                  onClick={() =>
+                    setEditor({ kind: "tracks", ids: selected, label: "" })
+                  }
+                >
+                  Edit selected
+                </Button>
+              )}
+              {selected.length > 0 && (
+                <LibraryDeletion
+                  selection={view}
+                  ids={selected}
+                  label={`Delete selected (${selected.length})`}
+                  onDone={() => {
+                    setSelected([]);
+                    reload();
+                  }}
+                />
+              )}
+            </div>
+          </div>
         )}
       </PageBody>
       {editor && (
