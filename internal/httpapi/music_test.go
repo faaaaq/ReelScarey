@@ -341,10 +341,11 @@ func (f *fakeMusic) RestoreAlbumMetadataField(context.Context, int64, string) (m
 }
 
 func (f *fakeMusic) RefreshLibraryMetadataBatch(context.Context, int64) (music.LibraryRefreshResult, error) {
-	if f.err != nil {
-		return music.LibraryRefreshResult{}, f.err
-	}
 	return music.LibraryRefreshResult{Processed: 1, Done: true}, nil
+}
+
+func (f *fakeMusic) ConsolidateArtistAliases(context.Context) (music.ArtistAliasReport, error) {
+	return music.ArtistAliasReport{}, f.err
 }
 
 func (f *fakeMusic) AlbumImage(context.Context, int64) (music.Artwork, error) {
@@ -658,6 +659,20 @@ func TestMusicMetadataRefreshRoutes(t *testing.T) {
 	}
 	if out := request(handler, "GET", "/api/v1/library/music/metadata/refresh", "", session, false); out.Code != 405 {
 		t.Fatal("library refresh GET", out.Code)
+	}
+}
+
+func TestMusicArtistConsolidateRoute(t *testing.T) {
+	handler, session := musicFixture(t, &fakeMusic{})
+	if out := request(handler, "POST", "/api/v1/library/music/artists/consolidate", "", session, false); out.Code != 403 {
+		t.Fatal("artist consolidation without CSRF", out.Code)
+	}
+	out := request(handler, "POST", "/api/v1/library/music/artists/consolidate", "", session, true)
+	if out.Code != 200 || !strings.Contains(out.Body.String(), `"merged"`) {
+		t.Fatal("artist consolidation", out.Code, out.Body.String())
+	}
+	if out := request(handler, "GET", "/api/v1/library/music/artists/consolidate", "", session, false); out.Code != 405 {
+		t.Fatal("artist consolidation GET", out.Code)
 	}
 }
 

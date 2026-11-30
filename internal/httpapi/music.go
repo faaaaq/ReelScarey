@@ -1100,6 +1100,22 @@ func (s *Server) musicArtistRestore(w http.ResponseWriter, r *http.Request) {
 	send(w, 200, result)
 }
 
+// musicArtistConsolidate merges duplicate artist rows and moves their files
+// into the surviving artist's folder. It is the on-demand form of the startup
+// sweep, so an owner does not need a restart to clear duplicates.
+func (s *Server) musicArtistConsolidate(w http.ResponseWriter, r *http.Request) {
+	if s.music == nil {
+		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+		return
+	}
+	report, err := s.music.ConsolidateArtistAliases(r.Context())
+	if err != nil {
+		s.musicError(w, err)
+		return
+	}
+	send(w, 200, report)
+}
+
 // musicLibraryMetadataRefresh runs one bounded batch of a library-wide
 // metadata refresh. The response carries the next cursor until Done.
 func (s *Server) musicLibraryMetadataRefresh(w http.ResponseWriter, r *http.Request) {

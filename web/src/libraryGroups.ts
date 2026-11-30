@@ -30,8 +30,13 @@ export function groupID(letter: string) {
   return `lib-letter-${letter === "#" ? "other" : letter.toLowerCase()}`;
 }
 
+/**
+ * The server orders names with SQLite `COLLATE NOCASE`, which sorts symbols
+ * and digits before letters, so the "#" bucket comes first. The rail has to
+ * match that order or it jumps to a group that is not where it claims.
+ */
 export function sortLetters(letters: string[]) {
   return [...letters].sort((a, b) =>
-    a === "#" ? 1 : b === "#" ? -1 : a.localeCompare(b),
+    a === "#" ? -1 : b === "#" ? 1 : a.localeCompare(b),
   );
 }

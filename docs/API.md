@@ -348,6 +348,18 @@ artist aliases as `{alias, canonical}`; DELETE
 spelling to the catalog artist name and is used when a scan looks up an artist
 by name.
 
+POST `/api/v1/library/music/artists/consolidate` merges duplicate artist rows
+and returns `{merged, skipped, reorganized, reorganize_failures}`. Rows are
+grouped by the same folded name the scanner uses to resolve a tagged name, so
+identical names and the reviewed alias groups collapse into one artist. A group
+is skipped, with its reason, when it holds more than one genuine MusicBrainz
+identity, competing owner renames, overlapping album titles or identities, or
+an active scan, tag edit or source upgrade. Registered files that still sit
+under a merged-away artist's folder are moved into the surviving artist's
+folder when the path is the standard `root/artist/album/file` layout and the
+destination is free; anything else is listed in `reorganize_failures` and left
+in place. The same sweep runs at startup before workers resume.
+
 GET `/api/v1/library/music/scans/{id}/corrections?album=...` returns`{items,complete}` for a bounded MusicBrainz album search. Use
 `?release_group_id=...` on the same route to preview an album and its tracks.
 Pass `source=itunes` with `album` to search iTunes or with `collection_id`

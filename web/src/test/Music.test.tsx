@@ -379,9 +379,18 @@ describe("music", () => {
               monitored: true,
               album_count: 3,
             },
+            {
+              id: 2,
+              name: "(hed) p.e.",
+              type: "Group",
+              country: "US",
+              status: "available",
+              monitored: true,
+              album_count: 1,
+            },
           ],
           page: 1,
-          total: 1,
+          total: 2,
           limit: 48,
         });
       }
@@ -403,6 +412,16 @@ describe("music", () => {
     ).toHaveAttribute("href", "/music/artists/1");
     expect(screen.getByRole("list", { name: "Music artists" })).toBeVisible();
     expect(screen.getByText("3 albums")).toBeVisible();
+    // Symbol-leading names sort first server-side, so the rail leads with "#".
+    const jump = screen.getByRole("navigation", {
+      name: "Jump to artist letter",
+    });
+    expect(
+      within(jump)
+        .getAllByRole("button")
+        .map((button) => button.textContent),
+    ).toEqual(["#", "R"]);
+    expect(screen.getByRole("heading", { name: "#", level: 2 })).toBeVisible();
   });
 
   it("renders an artist's albums and top tracks", async () => {

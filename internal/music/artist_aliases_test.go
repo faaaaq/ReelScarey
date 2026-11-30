@@ -3,6 +3,8 @@ package music
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/faaaaq/ReelScarey/internal/database"
@@ -105,6 +107,131 @@ func TestConsolidateArtistAliasesPreservesOwnerRenamedSurvivor(t *testing.T) {
 	}
 	if name != "(hed)p.e." || sortName != name || overridden != 1 {
 		t.Fatalf("owner override was not preserved: %q %q %d", name, sortName, overridden)
+	}
+}
+
+func TestConsolidateArtistAliasesMergesIdenticalNames(t *testing.T) {
+	ctx := context.Background()
+	db, err := database.Open(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	// Two rows carry the same name and only local pseudo-identities, so
+	// nothing distinguishes them as different artists.
+	if _, err := db.Exec(`INSERT INTO music_artists(id,musicbrainz_id,name,sort_name,status,created_at,updated_at)
+		VALUES(7,'local-artist:radiohead-a','Radiohead','Radiohead','missing',10,10),
+			(9,'local-artist:radiohead-b','radiohead','radiohead','missing',11,11)`); err != nil {
+		t.Fatal(err)
+	}
+	report, err := NewService(db, t.TempDir()).ConsolidateArtistAliases(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Merged) != 1 || len(report.Skipped) != 0 {
+		t.Fatalf("unexpected report: %+v", report)
+	}
+	if merged := report.Merged[0]; merged.SurvivorID != 7 || len(merged.MergedIDs) != 1 || merged.MergedIDs[0] != 9 {
+		t.Fatalf("unexpected merge: %+v", merged)
+	}
+	var count int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM music_artists`).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("artist count = %d; want one", count)
+	}
+}
+
+func TestConsolidateArtistAliasesReorganizesMergedFiles(t *testing.T) {
+	ctx := context.Background()
+	mediaDir := t.TempDir()
+	db, err := database.Open(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`INSERT INTO music_artists(id,musicbrainz_id,name,sort_name,status,created_at,updated_at)
+		VALUES(3,'local-artist:hedpe','(hed) p.e.','(hed) p.e.','available',10,10),
+			(4,'local-artist:hedplanetearth','(hed) Planet Earth','(hed) Planet Earth','available',11,11);
+		INSERT INTO music_albums(id,artist_id,musicbrainz_id,title,status,created_at,updated_at)
+		VALUES(10,3,'local-album:evolution','Evolution','available',10,10),
+			(14,4,'local-album:insomnia','Insomnia','available',11,11);
+		INSERT INTO music_tracks(id,album_id,disc,number,title,created_at,updated_at)
+		VALUES(113,10,1,1,'The Higher Crown',10,10),(117,14,1,1,'Insomnia',11,11);
+		INSERT INTO music_files(id,artist_id,album_id,track_id,root,relative_path,size_bytes,imported_at)
+		VALUES(1,3,10,113,'Music','Music/(hed) p.e./Evolution/01 The Higher Crown.flac',100,10),
+			(2,4,14,117,'Music','Music/(hed) Planet Earth/Insomnia/01 Insomnia.flac',100,11)`); err != nil {
+		t.Fatal(err)
+	}
+	from := filepath.Join(mediaDir, "Music", "(hed) Planet Earth", "Insomnia", "01 Insomnia.flac")
+	to := filepath.Join(mediaDir, "Music", "(hed) p.e", "Insomnia", "01 Insomnia.flac")
+	if err := os.MkdirAll(filepath.Dir(from), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(from, []byte("audio"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	report, err := NewService(db, mediaDir).ConsolidateArtistAliases(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Merged) != 1 || report.Reorganized != 1 || len(report.ReorganizeFailures) != 0 {
+		t.Fatalf("unexpected report: %+v", report)
+	}
+	if _, err := os.Stat(to); err != nil {
+		t.Fatalf("file was not moved into the surviving folder: %v", err)
+	}
+	if _, err := os.Stat(from); !os.IsNotExist(err) {
+		t.Fatalf("merged-away folder still holds the file: %v", err)
+	}
+	var relative string
+	if err := db.QueryRow(`SELECT relative_path FROM music_files WHERE id=2`).Scan(&relative); err != nil {
+		t.Fatal(err)
+	}
+	if relative != "Music/(hed) p.e/Insomnia/01 Insomnia.flac" {
+		t.Fatalf("registered path = %q", relative)
+	}
+}
+
+func TestConsolidateArtistAliasesMergesOverlappingAlbums(t *testing.T) {
+	ctx := context.Background()
+	db, err := database.Open(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	// Both rows hold "Evolution" with different track positions, so the albums
+	// are the same release and must collapse instead of blocking the merge.
+	if _, err := db.Exec(`INSERT INTO music_artists(id,musicbrainz_id,name,created_at,updated_at)
+		VALUES(3,'local-artist:hedpe','(hed) p.e.',1,1),(4,'local-artist:hedplanetearth','(hed) Planet Earth',1,1);
+		INSERT INTO music_albums(id,artist_id,musicbrainz_id,title,created_at,updated_at)
+		VALUES(1,3,'local-album:one','Evolution',1,1),(2,4,'local-album:two','Evolution',1,1);
+		INSERT INTO music_tracks(id,album_id,disc,number,title,created_at,updated_at)
+		VALUES(1,1,1,1,'One',1,1),(2,2,1,2,'Two',1,1);
+		INSERT INTO music_files(id,artist_id,album_id,track_id,root,relative_path,size_bytes,imported_at)
+		VALUES(1,3,1,1,'Music','one.flac',1,1),(2,4,2,2,'Music','two.flac',1,1)`); err != nil {
+		t.Fatal(err)
+	}
+	report, err := NewService(db, t.TempDir()).ConsolidateArtistAliases(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Merged) != 1 || len(report.Skipped) != 0 {
+		t.Fatalf("unexpected report: %+v", report)
+	}
+	var albums, tracks, files int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM music_albums`).Scan(&albums); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(`SELECT COUNT(*) FROM music_tracks WHERE album_id=1`).Scan(&tracks); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(`SELECT COUNT(*) FROM music_files WHERE album_id=1`).Scan(&files); err != nil {
+		t.Fatal(err)
+	}
+	if albums != 1 || tracks != 2 || files != 2 {
+		t.Fatalf("albums=%d tracks=%d files=%d; want one album holding both", albums, tracks, files)
 	}
 }
 
@@ -236,9 +363,11 @@ func TestConsolidateArtistAliasesSkipsUnsafeGroups(t *testing.T) {
 		setup string
 	}{
 		{
-			name: "overlapping album titles",
+			name: "conflicting track positions",
 			setup: `INSERT INTO music_albums(id,artist_id,musicbrainz_id,title,created_at,updated_at)
-				VALUES(1,3,'local-album:one','Evolution',1,1),(2,4,'local-album:two','Evolution',1,1);`,
+				VALUES(1,3,'local-album:one','Evolution',1,1),(2,4,'local-album:two','Evolution',1,1);
+				INSERT INTO music_tracks(id,album_id,disc,number,title,created_at,updated_at)
+				VALUES(1,1,1,1,'One',1,1),(2,2,1,1,'One',1,1);`,
 		},
 		{
 			name: "awaiting review scan",

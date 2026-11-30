@@ -281,6 +281,13 @@ describe("catalog browsing", () => {
         }),
       ).toBeVisible();
     const posters = screen.getByRole("list", { name: "Movies posters" });
+    // The server sorts with SQLite NOCASE, so "#" comes first; the rail must
+    // match that order rather than trailing it.
+    expect(
+      within(jump)
+        .getAllByRole("button")
+        .map((button) => button.textContent),
+    ).toEqual(["#", "A", "B", "Z"]);
     expect(
       within(posters)
         .getAllByRole("heading")

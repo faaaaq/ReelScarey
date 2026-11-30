@@ -333,6 +333,15 @@
   list-style: none;
   padding-top: 6px;
 }
+/* A group heading spans the whole poster grid row. Without this it is an
+   ordinary grid item and consumes one 162px cell, leaving a blank gap beside
+   the first tile that already carries the same letter as a flag. */
+.lib-grid > .lib-group-row {
+  grid-column: 1 / -1;
+  margin: 0;
+  list-style: none;
+  padding-top: 6px;
+}
 .lib-group-row th {
   padding: 8px 12px 4px;
   background: var(--rs-surface-2);

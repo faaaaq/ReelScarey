@@ -5,40 +5,73 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"sort"
 	"strings"
 )
 
 // ArtistAliasMerge records one consolidated reviewed alias group. MergedIDs
 // are the removed duplicate rows; SurvivorID remains stable for existing links.
 type ArtistAliasMerge struct {
-	SurvivorID int64
-	MergedIDs  []int64
-	Name       string
+	SurvivorID  int64    `json:"survivor_id"`
+	MergedIDs   []int64  `json:"merged_ids"`
+	MergedNames []string `json:"merged_names"`
+	Name        string   `json:"name"`
 }
 
 // ArtistAliasSkip explains why a reviewed alias group was left unchanged.
 type ArtistAliasSkip struct {
-	ArtistIDs []int64
-	Name      string
-	Reason    string
+	ArtistIDs []int64 `json:"artist_ids"`
+	Name      string  `json:"name"`
+	Reason    string  `json:"reason"`
 }
 
 // ArtistAliasReport summarizes startup consolidation without hiding skipped
-// duplicates. No report entry implies a media-file write; only SQLite rows change.
+// duplicates. Reorganized counts registered files moved into the surviving
+// artist's folder; ReorganizeFailures names the files left in place.
 type ArtistAliasReport struct {
-	Merged  []ArtistAliasMerge
-	Skipped []ArtistAliasSkip
+	Merged             []ArtistAliasMerge `json:"merged"`
+	Skipped            []ArtistAliasSkip  `json:"skipped"`
+	Reorganized        int                `json:"reorganized"`
+	ReorganizeFailures []string           `json:"reorganize_failures"`
 }
 
-// ConsolidateArtistAliases combines duplicates only within explicitly reviewed
-// alias groups. Production calls this before workers resume, so active-work
-// checks are defensive rather than a replacement for startup serialization.
+// ConsolidateArtistAliases combines duplicate artist rows and then moves their
+// registered files into the surviving artist's folder. Production calls this
+// before workers resume, so active-work checks are defensive rather than a
+// replacement for startup serialization.
 func (s *Service) ConsolidateArtistAliases(ctx context.Context) (ArtistAliasReport, error) {
-	return s.store.consolidateArtistAliases(ctx)
+	report, err := s.store.consolidateArtistAliases(ctx)
+	if err != nil {
+		return report, err
+	}
+	for _, merged := range report.Merged {
+		moved, failures := s.reorganizeMergedArtistFiles(ctx, merged)
+		report.Reorganized += moved
+		report.ReorganizeFailures = append(report.ReorganizeFailures, failures...)
+	}
+	return report, nil
 }
 
 type artistAliasRow struct {
 	Artist
+	createdAt int64
+}
+
+type artistAlbumRow struct {
+	id        int64
+	artistID  int64
+	mbid      string
+	title     string
+	primary   string
+	secondary string
+	year      sql.NullInt64
+	release   string
+	cover     string
+	monitored int
+	status    string
 	createdAt int64
 }
 
@@ -60,9 +93,16 @@ func (s *Store) consolidateArtistAliases(ctx context.Context) (ArtistAliasReport
 		}
 		row.Monitored = monitored != 0
 		row.NameOverridden = overridden != 0
-		if group, ok := reviewedArtistAlias(row.Name); ok {
-			groups[group.key] = append(groups[group.key], row)
+		// Identical names are the same artist unless a guard in
+		// mergeArtistAliasGroup proves otherwise. normalizeArtistName folds
+		// case, punctuation and the reviewed alias groups, and is the same key
+		// the scanner uses to resolve a tagged name to a saved artist, so this
+		// merges exactly what the catalog already treats as one identity.
+		key := normalizeArtistName(row.Name)
+		if key == "" || key == "various artists" {
+			continue
 		}
+		groups[key] = append(groups[key], row)
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
@@ -71,8 +111,13 @@ func (s *Store) consolidateArtistAliases(ctx context.Context) (ArtistAliasReport
 	if err := rows.Close(); err != nil {
 		return report, err
 	}
-	for _, group := range reviewedArtistAliasGroups {
-		artists := groups[group.key]
+	keys := make([]string, 0, len(groups))
+	for key := range groups {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		artists := groups[key]
 		if len(artists) < 2 {
 			continue
 		}
@@ -85,7 +130,7 @@ func (s *Store) consolidateArtistAliases(ctx context.Context) (ArtistAliasReport
 			for _, artist := range artists {
 				ids = append(ids, artist.ID)
 			}
-			report.Skipped = append(report.Skipped, ArtistAliasSkip{ArtistIDs: ids, Name: group.displayName, Reason: skip})
+			report.Skipped = append(report.Skipped, ArtistAliasSkip{ArtistIDs: ids, Name: artists[0].Name, Reason: skip})
 			continue
 		}
 		report.Merged = append(report.Merged, merged)
@@ -153,42 +198,14 @@ func (s *Store) mergeArtistAliasGroup(ctx context.Context, artists []artistAlias
 		return ArtistAliasMerge{}, "a queued or running source-upgrade job references these artists", nil
 	}
 
-	albumRows, err := tx.QueryContext(ctx, `SELECT artist_id,musicbrainz_id,title FROM music_albums WHERE artist_id IN (`+placeholders+`) ORDER BY id`, args...)
-	if err != nil {
+	// Albums that the two rows hold under the same title or MusicBrainz
+	// identity are the same release, so they are merged before the artist rows
+	// are combined. Leaving them apart would put two identical albums under one
+	// artist, which is why this used to skip the whole group.
+	if skip, err := mergeArtistAlbums(ctx, tx, ids); err != nil {
 		return ArtistAliasMerge{}, "", err
-	}
-	albumTitles := map[string]int64{}
-	albumMBIDs := map[string]int64{}
-	for albumRows.Next() {
-		var artistID int64
-		var mbid, title string
-		if err := albumRows.Scan(&artistID, &mbid, &title); err != nil {
-			albumRows.Close()
-			return ArtistAliasMerge{}, "", err
-		}
-		key := compactMatchName(title)
-		if key != "" {
-			if previousArtist, exists := albumTitles[key]; exists && previousArtist != artistID {
-				albumRows.Close()
-				return ArtistAliasMerge{}, fmt.Sprintf("overlapping album title %q requires manual album review", title), nil
-			}
-			albumTitles[key] = artistID
-		}
-		if strings.TrimSpace(mbid) != "" {
-			mbid = strings.ToLower(strings.TrimSpace(mbid))
-			if previousArtist, exists := albumMBIDs[mbid]; exists && previousArtist != artistID {
-				albumRows.Close()
-				return ArtistAliasMerge{}, "overlapping album identities require manual album review", nil
-			}
-			albumMBIDs[mbid] = artistID
-		}
-	}
-	if err := albumRows.Err(); err != nil {
-		albumRows.Close()
-		return ArtistAliasMerge{}, "", err
-	}
-	if err := albumRows.Close(); err != nil {
-		return ArtistAliasMerge{}, "", err
+	} else if skip != "" {
+		return ArtistAliasMerge{}, skip, nil
 	}
 
 	survivor := artists[0]
@@ -265,7 +282,273 @@ func (s *Store) mergeArtistAliasGroup(ctx context.Context, artists []artistAlias
 	if err := tx.Commit(); err != nil {
 		return ArtistAliasMerge{}, "", err
 	}
-	return ArtistAliasMerge{SurvivorID: survivor.ID, MergedIDs: ids[1:], Name: survivor.Name}, "", nil
+	merged := ArtistAliasMerge{SurvivorID: survivor.ID, MergedIDs: ids[1:], Name: survivor.Name}
+	for _, loser := range artists[1:] {
+		merged.MergedNames = append(merged.MergedNames, loser.Name)
+	}
+	return merged, "", nil
+}
+
+// reorganizeMergedArtistFiles moves registered files that still sit under a
+// merged-away artist's folder into the surviving artist's folder. Only the
+// standard root/artist/album/file layout is touched, only when the artist
+// segment is exactly the merged-away name, and only when the destination is
+// free. Anything else is reported and left in place rather than rewritten.
+func (s *Service) reorganizeMergedArtistFiles(ctx context.Context, merged ArtistAliasMerge) (int, []string) {
+	if s.mediaDir == "" || len(merged.MergedNames) == 0 {
+		return 0, nil
+	}
+	want := safeName(merged.Name)
+	if want == "" || want == "Unknown" {
+		return 0, nil
+	}
+	losers := map[string]bool{}
+	for _, name := range merged.MergedNames {
+		if folder := safeName(name); folder != "" && folder != want {
+			losers[folder] = true
+		}
+	}
+	if len(losers) == 0 {
+		return 0, nil
+	}
+	rows, err := s.store.db.QueryContext(ctx, `SELECT id,relative_path FROM music_files WHERE artist_id=? ORDER BY id`, merged.SurvivorID)
+	if err != nil {
+		return 0, []string{err.Error()}
+	}
+	type pending struct {
+		id   int64
+		from string
+		to   string
+	}
+	var moves []pending
+	for rows.Next() {
+		var id int64
+		var relative string
+		if err := rows.Scan(&id, &relative); err != nil {
+			rows.Close()
+			return 0, []string{err.Error()}
+		}
+		segments := strings.Split(filepath.ToSlash(relative), "/")
+		if len(segments) < 4 || !losers[segments[1]] {
+			continue
+		}
+		next := append([]string{segments[0], want}, segments[2:]...)
+		moves = append(moves, pending{id: id, from: filepath.ToSlash(relative), to: path.Join(next...)})
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, []string{err.Error()}
+	}
+	if err := rows.Close(); err != nil {
+		return 0, []string{err.Error()}
+	}
+	root, err := os.OpenRoot(s.mediaDir)
+	if err != nil {
+		return 0, []string{err.Error()}
+	}
+	defer root.Close()
+	moved := 0
+	var failures []string
+	for _, move := range moves {
+		if err := ctx.Err(); err != nil {
+			failures = append(failures, err.Error())
+			break
+		}
+		if _, err := root.Stat(filepath.FromSlash(move.to)); err == nil {
+			failures = append(failures, move.from+": destination already exists")
+			continue
+		}
+		if err := root.MkdirAll(filepath.FromSlash(path.Dir(move.to)), 0o755); err != nil {
+			failures = append(failures, move.from+": "+err.Error())
+			continue
+		}
+		if err := root.Rename(filepath.FromSlash(move.from), filepath.FromSlash(move.to)); err != nil {
+			failures = append(failures, move.from+": "+err.Error())
+			continue
+		}
+		if _, err := s.store.db.ExecContext(ctx, `UPDATE music_files SET relative_path=? WHERE id=?`, move.to, move.id); err != nil {
+			// Put the file back so the row and the disk never disagree.
+			if back := root.Rename(filepath.FromSlash(move.to), filepath.FromSlash(move.from)); back != nil {
+				failures = append(failures, move.to+": "+err.Error()+"; rollback failed: "+back.Error())
+			} else {
+				failures = append(failures, move.from+": "+err.Error())
+			}
+			continue
+		}
+		moved++
+	}
+	return moved, failures
+}
+
+// mergeArtistAlbums combines album rows that the merging artists hold under the
+// same title or MusicBrainz identity. A shared track position means the two
+// releases disagree about their own contents, so the group is skipped for
+// manual review instead of silently dropping a track.
+func mergeArtistAlbums(ctx context.Context, tx *sql.Tx, ids []int64) (string, error) {
+	placeholders := artistAliasPlaceholders(len(ids))
+	args := artistAliasArgs(ids)
+	rows, err := tx.QueryContext(ctx, `SELECT id,artist_id,musicbrainz_id,title,primary_type,secondary_types,year,release_date,cover_url,monitored,status,created_at
+		FROM music_albums WHERE artist_id IN (`+placeholders+`) ORDER BY id`, args...)
+	if err != nil {
+		return "", err
+	}
+	var albums []artistAlbumRow
+	for rows.Next() {
+		var row artistAlbumRow
+		if err := rows.Scan(&row.id, &row.artistID, &row.mbid, &row.title, &row.primary, &row.secondary,
+			&row.year, &row.release, &row.cover, &row.monitored, &row.status, &row.createdAt); err != nil {
+			rows.Close()
+			return "", err
+		}
+		albums = append(albums, row)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return "", err
+	}
+	if err := rows.Close(); err != nil {
+		return "", err
+	}
+	if len(albums) < 2 {
+		return "", nil
+	}
+	parent := make([]int, len(albums))
+	for i := range parent {
+		parent[i] = i
+	}
+	var find func(int) int
+	find = func(i int) int {
+		for parent[i] != i {
+			parent[i] = parent[parent[i]]
+			i = parent[i]
+		}
+		return i
+	}
+	union := func(a, b int) {
+		if ra, rb := find(a), find(b); ra != rb {
+			parent[rb] = ra
+		}
+	}
+	byTitle := map[string]int{}
+	byMBID := map[string]int{}
+	for i, album := range albums {
+		if key := compactMatchName(album.title); key != "" {
+			if previous, ok := byTitle[key]; ok {
+				union(previous, i)
+			} else {
+				byTitle[key] = i
+			}
+		}
+		if mbid := strings.ToLower(strings.TrimSpace(album.mbid)); mbid != "" {
+			if previous, ok := byMBID[mbid]; ok {
+				union(previous, i)
+			} else {
+				byMBID[mbid] = i
+			}
+		}
+	}
+	groups := map[int][]int{}
+	for i := range albums {
+		root := find(i)
+		groups[root] = append(groups[root], i)
+	}
+	roots := make([]int, 0, len(groups))
+	for root := range groups {
+		roots = append(roots, root)
+	}
+	sort.Ints(roots)
+	for _, root := range roots {
+		members := groups[root]
+		if len(members) < 2 {
+			continue
+		}
+		survivor := albums[members[0]]
+		for _, index := range members[1:] {
+			if albums[index].id < survivor.id {
+				survivor = albums[index]
+			}
+		}
+		positions := map[string]int64{}
+		for _, index := range members {
+			trackRows, err := tx.QueryContext(ctx, `SELECT disc,number FROM music_tracks WHERE album_id=?`, albums[index].id)
+			if err != nil {
+				return "", err
+			}
+			for trackRows.Next() {
+				var disc, number int
+				if err := trackRows.Scan(&disc, &number); err != nil {
+					trackRows.Close()
+					return "", err
+				}
+				key := fmt.Sprintf("%d:%d", disc, number)
+				if previous, ok := positions[key]; ok && previous != albums[index].id {
+					trackRows.Close()
+					return fmt.Sprintf("album %q holds conflicting track positions", survivor.title), nil
+				}
+				positions[key] = albums[index].id
+			}
+			if err := trackRows.Err(); err != nil {
+				trackRows.Close()
+				return "", err
+			}
+			if err := trackRows.Close(); err != nil {
+				return "", err
+			}
+		}
+		merged := survivor
+		for _, index := range members {
+			loser := albums[index]
+			if loser.id == survivor.id {
+				continue
+			}
+			for _, statement := range []string{
+				`UPDATE music_tracks SET album_id=? WHERE album_id=?`,
+				`UPDATE music_files SET album_id=? WHERE album_id=?`,
+				`UPDATE music_scan_files SET album_id=? WHERE album_id=?`,
+				`UPDATE music_upgrade_items SET album_id=? WHERE album_id=?`,
+				`UPDATE music_release_candidates SET album_id=? WHERE album_id=?`,
+				`UPDATE music_import_jobs SET album_id=? WHERE album_id=?`,
+				`UPDATE music_downloads SET album_id=? WHERE album_id=?`,
+				`UPDATE music_acquisition_tracks SET target_album_id=? WHERE target_album_id=?`,
+			} {
+				if _, err := tx.ExecContext(ctx, statement, survivor.id, loser.id); err != nil {
+					return "", err
+				}
+			}
+			if _, err := tx.ExecContext(ctx, `DELETE FROM music_albums WHERE id=?`, loser.id); err != nil {
+				return "", err
+			}
+			if merged.primary == "" {
+				merged.primary = loser.primary
+			}
+			if merged.secondary == "" {
+				merged.secondary = loser.secondary
+			}
+			if !merged.year.Valid {
+				merged.year = loser.year
+			}
+			if merged.release == "" {
+				merged.release = loser.release
+			}
+			if merged.cover == "" {
+				merged.cover = loser.cover
+			}
+			if loser.monitored != 0 {
+				merged.monitored = 1
+			}
+			if loser.status == "available" {
+				merged.status = "available"
+			}
+			if loser.createdAt < merged.createdAt {
+				merged.createdAt = loser.createdAt
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE music_albums SET primary_type=?,secondary_types=?,year=?,release_date=?,cover_url=?,monitored=?,status=?,created_at=?,updated_at=unixepoch() WHERE id=?`,
+			merged.primary, merged.secondary, merged.year, merged.release, merged.cover, merged.monitored, merged.status, merged.createdAt, survivor.id); err != nil {
+			return "", err
+		}
+	}
+	return "", nil
 }
 
 func mergeArtistAliasMetadata(survivor *artistAliasRow, loser artistAliasRow) {
