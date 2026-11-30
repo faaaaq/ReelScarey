@@ -1948,6 +1948,12 @@ files remain outside the operation.
   cleanup selection; other titles can download. Remote polling skips reserved
   titles. Other organization operations and unsafe recovery keep their broader
   fence, and filesystem operations still serialize with the current file edit.
+  A failed plan holds that broader fence only while its journal is unsafe: a
+  replacement that stopped in `planned` outside a cleanup batch never wrote to
+  the library, so it is recorded `failed_safe` even when the reviewed source
+  changed, and startup re-derives the phase for any failed plan still holding
+  the fence. An unsafe journal answers `409 organization_busy` naming the
+  library-wide hold instead of claiming other titles can still download.
 - Apply a review with `POST /api/v1/organization/plans/{id}/apply` and read
   progress via `GET /api/v1/organization/plans/{id}`. Applying validates and
   queues without waiting for a running media operation. A non-overlapping

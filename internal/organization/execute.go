@@ -46,17 +46,24 @@ func EnsureAcquisitionAvailableTx(ctx context.Context, tx *sql.Tx, mediaID int64
 func ensureAcquisitionAvailable(ctx context.Context, db query, mediaID int64) error {
 	var n int
 	err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM organization_plans p WHERE
-	 (state IN ('queued','running') AND (
+	 state IN ('queued','running') AND (
 	 json_extract(snapshot,'$.track_cleanup') IS NULL OR EXISTS (
 	 SELECT 1 FROM json_each(p.snapshot,'$.track_cleanup.targets') target
 	 JOIN media_files f ON f.id=json_extract(target.value,'$.id')
-	 WHERE COALESCE(f.movie_id,f.series_id)=?)))
-	 OR (state='failed' AND `+unsafeOrganizationFailure+`)`, mediaID).Scan(&n)
+	 WHERE COALESCE(f.movie_id,f.series_id)=?))`, mediaID).Scan(&n)
 	if err != nil {
 		return err
 	}
 	if n != 0 {
 		return problem("organization_busy", "This title is reserved by library work. Other titles can still be searched and downloaded.")
+	}
+	// An unsafe journal is not title-scoped: it may have left the library
+	// inconsistent, so it stops every acquisition until it is resolved.
+	if err = db.QueryRowContext(ctx, `SELECT COUNT(*) FROM organization_plans WHERE state='failed' AND `+unsafeOrganizationFailure).Scan(&n); err != nil {
+		return err
+	}
+	if n != 0 {
+		return problem("organization_busy", "An interrupted library job is holding all media work until it is resolved. Review it in Activity, then retry.")
 	}
 	return ensureSubtitlesAvailable(ctx, db)
 }

@@ -765,6 +765,12 @@ func (s *Service) Run(ctx context.Context) {
 	if err := s.RecoverStagedRemovals(ctx); err != nil {
 		s.journalRecoverySkipped(ctx)
 	}
+	// A failed plan that never wrote to the library must not keep the
+	// library-wide unsafe fence after a restart; the sweep only clears plans
+	// whose files verify safe.
+	if err := s.reconcileFailedPlanSafety(ctx); err != nil {
+		s.journalSafetyReconcileSkipped(ctx)
+	}
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -1017,7 +1023,18 @@ func (s *Service) recordSafePhases(ctx context.Context, p *Plan) {
 		}
 	}
 	if p.Replacement != nil && (p.Phase == "planned" || p.Phase == "prepared") {
-		if root, _, err := s.openRoot(p.Root); err == nil {
+		// A replacement outside a cleanup batch writes nothing before it saves
+		// "prepared", so a failure in "planned" leaves the library untouched
+		// even when the reviewed source has since changed. Requiring the source
+		// to still match would leave that plan unsafe forever, and an unsafe
+		// journal stops every acquisition and organization job library-wide
+		// with no owner action able to clear it. A cleanup batch reuses
+		// "planned" between videos after writing, so it keeps the check.
+		if p.TrackCleanup == nil && p.Phase == "planned" {
+			if err := s.savePhase(ctx, p, "failed_safe"); err != nil {
+				journal()
+			}
+		} else if root, _, err := s.openRoot(p.Root); err == nil {
 			// No source deletion occurs in these phases. Avoid an unbounded
 			// checksum during shutdown while confirming the original path is intact.
 			if checkSource(context.WithoutCancel(ctx), root, p.Replacement.Original, false) == nil {
@@ -1042,6 +1059,54 @@ func (s *Service) savePhase(ctx context.Context, p *Plan, phase string) error {
 	}
 	_, e = s.db.ExecContext(ctx, `UPDATE organization_plans SET snapshot=?,updated_at=unixepoch() WHERE id=?`, string(raw), p.ID)
 	return e
+}
+
+// reconcileFailedPlanSafety re-derives the failed_safe phase for failed plans
+// that still hold the library-wide unsafe fence. A plan recorded before the
+// write-free "planned" rule existed, or one whose reviewed source changed
+// after it stopped, would otherwise stop every acquisition and organization
+// job with no owner action able to clear it. Only plans that verify safe are
+// changed; anything else keeps its fence and its review.
+func (s *Service) reconcileFailedPlanSafety(ctx context.Context) error {
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM organization_plans WHERE state='failed' AND `+unsafeOrganizationFailure)
+	if err != nil {
+		return err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		ids = append(ids, id)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if err = ctx.Err(); err != nil {
+			return err
+		}
+		p, e := s.Plan(ctx, id)
+		if e != nil {
+			return e
+		}
+		s.recordSafePhases(ctx, &p)
+	}
+	return nil
+}
+
+// journalSafetyReconcileSkipped records a skipped failed-plan safety sweep so
+// the fence it could not clear stays visible instead of silent (RS-0014). The
+// write is deduplicated and best-effort, like journalRecoverySkipped.
+func (s *Service) journalSafetyReconcileSkipped(ctx context.Context) {
+	const state = "failed-plan safety reconciliation could not run; check storage and restart"
+	_, _ = s.db.ExecContext(context.WithoutCancel(ctx), `INSERT INTO activity_events(occurred_at,kind,object_id,title,state)
+		SELECT unixepoch(),'organization','startup','Library organization',?
+		WHERE NOT EXISTS (SELECT 1 FROM activity_events WHERE kind='organization' AND object_id='startup' AND state=?)`, state, state)
 }
 
 // ownerStopped reports whether the owner stopped a running plan. The stop is
