@@ -15,6 +15,12 @@ export default defineConfig({
     environment: "jsdom",
     setupFiles: "./src/test/setup.ts",
     restoreMocks: true,
+    // The default 5s alarm is too tight for the queue and browsing suites,
+    // which take 2-3s locally and exceeded 5s on a loaded CI runner (run
+    // 46349859799, six timeouts across Browsing, MusicNowPlaying,
+    // MusicOrganizeOptimizeBatch, MusicPlayerWorkspace and
+    // MusicPlaylistsWorkspace; all 48 pass locally in 14s).
+    testTimeout: 15000,
     // Playwright E2E specs live in web/e2e and run under @playwright/test,
     // never under vitest.
     exclude: ["**/node_modules/**", "e2e/**"],
