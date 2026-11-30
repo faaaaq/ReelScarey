@@ -37,10 +37,10 @@ and the release commit tag is
 built from release commit `b7171801fae7621101c6143c8b6e378552f524a8`.
 
 The `Application checks` run `46349859799` passed `browser-e2e` and
-`windows-smoke`. Its `test` job failed on six frontend music/browsing tests that
-hit their 5s/15s/30s bounds on a loaded runner; the same five files pass 48/48
-in 12.6s locally, and the change touches no frontend files. The job was re-run
-in place.
+`windows-smoke`. Its first `test` attempt failed on six frontend music/browsing
+tests that hit their 5s/15s/30s bounds on a loaded runner; the same five files
+pass 48/48 in 12.6s locally, and the change touches no frontend files. The job
+was re-run in place and the run finished green on all three jobs.
 
 The live Compose service was upgraded to `0.54.57` from the published digest.
 The previous container is retained as `reelscarey-prev` for rollback. The
