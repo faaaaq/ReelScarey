@@ -40,7 +40,11 @@ jobs:
           cache: true
       - run: npm ci && npm run format:check && npm run check && npm test && npm run build
         working-directory: web
-      - run: go test ./...
+      # Explicit timeout instead of the 10m per-package default. internal/music
+      # takes ~160s on a developer machine and exceeded 600s here (run
+      # 46326170805), where the goroutine dump showed one test running for 1s
+      # rather than a hang. The job timeout stays at 45m to bound a real hang.
+      - run: go test ./... -timeout=30m
       - name: Go formatting
         run: |
           unformatted="$(gofmt -l ./cmd ./internal)"

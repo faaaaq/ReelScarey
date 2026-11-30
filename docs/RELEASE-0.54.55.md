@@ -47,3 +47,24 @@
 Local validation passed the frontend format and TypeScript checks, all 535
 frontend tests and the production build, the full Go test suite, Go vet and the
 application build. `git diff --check` also passed.
+
+## Publication and live deployment
+
+Docker publication run `46326170802` passed the AMD64 and ARM64 candidate
+builds, runtime acceptance, manifest assembly, final-tag pulls and provenance
+signing. The verified multi-architecture manifest digest for `0.54.55`, `latest`
+and the release commit tag is
+`sha256:f5455d53628263912e0d2ecfe437197ba2f46bd4b3a033184832422bd7e02a35`,
+built from release commit `bd26fd2938d7da453b8fae139eeeeebc7ad819c5`.
+
+The `Application checks` run `46326170805` passed `browser-e2e` and
+`windows-smoke` but failed `test`: `internal/music` hit the 10-minute
+per-package default timeout at 600.018s. The goroutine dump showed a single
+test running for 1s rather than a hang, and the package takes about 160s
+locally, so the package had outgrown the default rather than regressed. The
+plain `go test ./...` step now passes `-timeout=30m`, matching the precedent
+already recorded for the race-enabled suite, with the 45-minute job timeout
+left in place to bound a real hang.
+
+The live Compose service has not been upgraded to `0.54.55` yet; that step is
+pending.
