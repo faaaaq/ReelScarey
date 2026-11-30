@@ -1,13 +1,33 @@
 package httpapi
 
 import (
+	"context"
 	"net/http"
+	"time"
 
 	"github.com/faaaaq/ReelScarey/internal/organization"
 )
 
 // libraryRoots reads and updates read-only discovery roots. Organization
 // destinations and naming templates remain in /api/v1/organization.
+func (s *Server) libraryRootsBrowse(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	for key := range query {
+		if key != "key" && key != "dir" {
+			fail(w, 400, "invalid_request", "Use only key and dir.")
+			return
+		}
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	out, err := s.organization.BrowseFolders(ctx, query.Get("key"), query.Get("dir"))
+	if err != nil {
+		s.organizationError(w, err)
+		return
+	}
+	send(w, 200, out)
+}
+
 func (s *Server) libraryRoots(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:

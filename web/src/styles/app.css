@@ -927,6 +927,12 @@ details > summary {
   display: flex;
   align-items: center;
 }
+/* Folder picker breadcrumb trail in the library settings. */
+.rs-browse-crumbs {
+  flex-wrap: wrap;
+  gap: 2px;
+  margin-bottom: 8px;
+}
 .rs-check-row {
   display: flex;
   align-items: center;

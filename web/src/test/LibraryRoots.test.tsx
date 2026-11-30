@@ -203,6 +203,56 @@ describe("libraries settings", () => {
       await screen.findByRole("link", { name: "Review and apply the move" }),
     ).toHaveAttribute("href", "/organization?plan=move-1");
   });
+
+  it("picks a scan folder by browsing instead of typing it", async () => {
+    const fetch = mockFetch((url) => {
+      if (url.includes("/library/roots/browse")) {
+        const dir = new URL(url, "http://localhost").searchParams.get("dir");
+        return Response.json({
+          key: "movies",
+          dir,
+          parent: dir === "Movies/4K" ? "Movies" : "",
+          entries:
+            dir === "Movies"
+              ? [{ name: "4K", path: "Movies/4K" }]
+              : dir === "Movies/4K"
+                ? []
+                : [{ name: "Movies", path: "Movies" }],
+          truncated: false,
+        });
+      }
+      return Response.json(libraries);
+    });
+    render(
+      <Theme>
+        <MemoryRouter>
+          <LibrariesSettings config={libraries} saved={() => {}} />
+        </MemoryRouter>
+      </Theme>,
+    );
+    await userEvent.click(
+      (
+        await screen.findAllByRole("button", {
+          name: "Browse for scan folder 1",
+        })
+      )[0],
+    );
+    await userEvent.click(
+      (await screen.findAllByRole("option", { name: /4K/ }))[0],
+    );
+    await screen.findByText(/Selected:/);
+    await userEvent.click(
+      screen.getAllByRole("button", { name: "Use this folder" })[0],
+    );
+    await waitFor(() =>
+      expect(screen.getAllByLabelText("Scan folder 1")[0]).toHaveValue(
+        "Movies/4K",
+      ),
+    );
+    expect(
+      fetch.mock.calls.some(([url]) => String(url).includes("dir=Movies%2F4K")),
+    ).toBe(true);
+  });
 });
 
 describe("existing library root selection", () => {

@@ -1,8 +1,9 @@
 import { useId, useState } from "react";
 import { Link } from "react-router-dom";
 import { Button, TextField } from "@radix-ui/themes";
-import { FolderInput, Plus, Save, Trash2 } from "lucide-react";
+import { FolderInput, FolderSearch, Plus, Save, Trash2 } from "lucide-react";
 import { api, messageFor } from "../api";
+import { FolderPicker } from "./FolderPicker";
 import {
   Alert,
   ConfirmDialog,
@@ -286,6 +287,7 @@ function LibraryCard({
 }) {
   const folderID = useId();
   const roots = library.scan_roots ?? [];
+  const [picking, setPicking] = useState<number | null>(null);
   return (
     <section className="adm-card" aria-label={library.name}>
       <header className="adm-card-head">
@@ -410,6 +412,14 @@ function LibraryCard({
                   })
                 }
               />
+              <Button
+                variant="soft"
+                aria-label={`Browse for scan folder ${index + 1}`}
+                onClick={() => setPicking(index)}
+              >
+                <FolderSearch size={16} aria-hidden="true" />
+                Browse
+              </Button>
               {scanRoot.default && <span className="adm-hint">Default</span>}
               {!scanRoot.available && (
                 <span className="adm-hint">Unavailable</span>
@@ -427,22 +437,35 @@ function LibraryCard({
               </Button>
             </div>
           ))}
-          <Button
-            variant="soft"
-            onClick={() =>
-              onChange({
-                scan_roots: [
-                  ...roots,
-                  { path: library.folder, available: true, default: false },
-                ],
-              })
-            }
-          >
+          <Button variant="soft" onClick={() => setPicking(roots.length)}>
             <Plus size={16} aria-hidden="true" />
             Add scan folder
           </Button>
         </div>
       </FormGroup>
+      <FolderPicker
+        open={picking !== null}
+        onOpenChange={(open) => {
+          if (!open) setPicking(null);
+        }}
+        libraryKey={library.key}
+        initialDir={
+          picking !== null && picking < roots.length
+            ? roots[picking].path
+            : library.folder
+        }
+        onPick={(path) => {
+          if (picking === null) return;
+          onChange({
+            scan_roots:
+              picking < roots.length
+                ? roots.map((root, n) =>
+                    n === picking ? { ...root, path } : root,
+                  )
+                : [...roots, { path, available: true, default: false }],
+          });
+        }}
+      />
     </section>
   );
 }

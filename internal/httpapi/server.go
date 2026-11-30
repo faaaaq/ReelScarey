@@ -370,6 +370,7 @@ func New(db *sql.DB, cfg config.Config, logger *slog.Logger, assets fs.FS, versi
 	mux.HandleFunc("/api/v1/library/profiles", method(http.MethodPut, s.applyProfiles))
 	mux.HandleFunc("/api/v1/library/imports", s.existingCollection)
 	mux.HandleFunc("/api/v1/library/roots", s.libraryRoots)
+	mux.HandleFunc("/api/v1/library/roots/browse", method(http.MethodGet, s.libraryRootsBrowse))
 	mux.HandleFunc("/api/v1/library/import/backup/preview", method(http.MethodPost, s.arrBackupPreview))
 	mux.HandleFunc("/api/v1/library/import/backup/apply", method(http.MethodPost, s.arrBackupApply))
 	mux.HandleFunc("/api/v1/library/imports/catalog", method(http.MethodGet, s.existingCatalog))

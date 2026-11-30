@@ -143,6 +143,14 @@ try {
   })
   assert.equal(relocated.status, 200)
   await mkdir(path.join(env.REELSCAREY_MEDIA_DIR, 'Features'))
+  // The folder picker lists real sub-folders so a scan root never has to be
+  // typed by hand.
+  const browse = await authenticated('/api/v1/library/roots/browse?key=movies&dir=')
+  assert.equal(browse.status, 200)
+  const listing = await browse.json()
+  assert.equal(listing.dir, '')
+  assert.ok(listing.entries.some((entry) => entry.path === 'Features'), `browse entries: ${JSON.stringify(listing.entries)}`)
+  assert.equal((await authenticated('/api/v1/library/roots/browse?key=movies&dir=..%2Fetc')).status, 409)
   const scanStart = await authenticated('/api/v1/library/imports', { method: 'POST', body: JSON.stringify({ kind: 'movie' }) })
   assert.equal(scanStart.status, 202)
   const scanId = (await scanStart.json()).id
