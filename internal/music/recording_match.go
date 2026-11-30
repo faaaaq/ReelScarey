@@ -23,8 +23,9 @@ const (
 	// the file's diagnostics instead of a generic "not found".
 	recordingReviewFloor = 0.55
 	// recordingMaxArtists bounds the provider work per file: the album artist
-	// and the track artist cover compilations and guest credits.
-	recordingMaxArtists = 2
+	// and the track artist cover compilations and guest credits, and one more
+	// slot keeps an alias canonical from being truncated away.
+	recordingMaxArtists = 3
 	// recordingDurationToleranceMS and recordingDurationRatio bound the
 	// duration agreement evidence.
 	recordingDurationToleranceMS = 2500
@@ -132,6 +133,35 @@ func (s *Service) matchFileRecordings(
 		return false, "The file has no track title in its tags or file name, so no recording can be searched.", nil
 	}
 	candidates := identityArtistCandidates(identity)
+	// A user alias maps a local spelling to the catalog name, so the provider
+	// search must try the canonical name too. Without this the alias only
+	// helped the local catalog lookup and a file tagged "Makaveli" never
+	// reached the recordings MusicBrainz credits to "2Pac".
+	if len(candidates) > 0 {
+		expanded := make([]string, 0, len(candidates)+2)
+		seen := map[string]bool{}
+		for _, name := range candidates {
+			key := normalizeArtistName(name)
+			if key != "" && !seen[key] {
+				seen[key] = true
+				expanded = append(expanded, name)
+			}
+			canonicals, err := s.aliasCanonicals(ctx, name)
+			if err != nil {
+				return false, "", err
+			}
+			for _, canonical := range canonicals {
+				canonical = strings.TrimSpace(canonical)
+				canonicalKey := normalizeArtistName(canonical)
+				if canonicalKey == "" || seen[canonicalKey] {
+					continue
+				}
+				seen[canonicalKey] = true
+				expanded = append(expanded, canonical)
+			}
+		}
+		candidates = expanded
+	}
 	if len(candidates) == 0 {
 		// No artist evidence at all. iTunes can still confirm a song exists
 		// by title alone and supply the canonical artist for the local
@@ -184,7 +214,7 @@ func (s *Service) matchFileRecordings(
 				searchFailed[key] = true
 				continue
 			}
-			scored = scoreRecordingHits(hits, identity)
+			scored = scoreRecordingHits(hits, identity, candidates)
 			searchCache[key] = scored
 		}
 		mbTried = true
@@ -448,18 +478,20 @@ func albumAgreesWithRecording(identity fileIdentity, releaseGroupTitle string) b
 	return matchNameEqual(album, releaseGroupTitle)
 }
 
-// scoreRecordingHits scores every hit against the file's own evidence.
-func scoreRecordingHits(hits []RecordingHit, identity fileIdentity) []scoredRecording {
+// scoreRecordingHits scores every hit against the file's own evidence plus the
+// artist names the caller searched, so an alias canonical that resolved the
+// recording also earns the artist credit.
+func scoreRecordingHits(hits []RecordingHit, identity fileIdentity, artistNames []string) []scoredRecording {
 	out := make([]scoredRecording, 0, len(hits))
 	for _, hit := range hits {
-		out = append(out, scoredRecording{hit: hit, score: scoreRecordingHit(hit, identity)})
+		out = append(out, scoredRecording{hit: hit, score: scoreRecordingHit(hit, identity, artistNames)})
 	}
 	return out
 }
 
-func scoreRecordingHit(hit RecordingHit, identity fileIdentity) float64 {
+func scoreRecordingHit(hit RecordingHit, identity fileIdentity, artistNames []string) float64 {
 	score := 0.0
-	for _, name := range identityArtistCandidates(identity) {
+	for _, name := range artistNames {
 		if artistNamesEqual(hit.ArtistName, name) {
 			score += 0.45
 			break
