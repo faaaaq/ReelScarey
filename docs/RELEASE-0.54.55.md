@@ -66,5 +66,9 @@ plain `go test ./...` step now passes `-timeout=30m`, matching the precedent
 already recorded for the race-enabled suite, with the 45-minute job timeout
 left in place to bound a real hang.
 
-The live Compose service has not been upgraded to `0.54.55` yet; that step is
-pending.
+The live Compose service has not been upgraded to `0.54.55`. SSH to scareypit
+with the dedicated acceptance key returned `Permission denied (publickey,
+password)` from this environment, both with the key in place and with a
+600-permission copy, so the upgrade is recorded as pending rather than
+attempted. The standing owner instruction to move the live Compose image to the
+new release tag still applies and needs a terminal where that key is accepted.
