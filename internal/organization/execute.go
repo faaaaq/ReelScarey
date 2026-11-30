@@ -298,6 +298,13 @@ func (s *Service) checkOutput(ctx context.Context, root *os.Root, q query, planI
 	return nil
 }
 func (s *Service) publish(ctx context.Context, root *os.Root, p Plan, v Companion, n int) error {
+	return s.publishWith(ctx, root, p, v, n, s.linker())
+}
+
+// publishWith publishes one reviewed file using the given link implementation.
+// Passing it in keeps a replacement's "no hardlink" override local to its own
+// call instead of swapping shared service state under a lock.
+func (s *Service) publishWith(ctx context.Context, root *os.Root, p Plan, v Companion, n int, link func(*os.Root, string, string) error) error {
 	dir := path.Dir(v.Destination)
 	if e := segments(root, dir, true); e != nil {
 		return e
@@ -328,7 +335,6 @@ func (s *Service) publish(ctx context.Context, root *os.Root, p Plan, v Companio
 		}
 		// A hardlink preserves seeding and timestamps. Copy fallback is staged and
 		// journaled before bytes are written, then published with an exclusive link.
-		link := s.link
 		if link == nil {
 			link = func(root *os.Root, old, new string) error { return root.Link(old, new) }
 		}

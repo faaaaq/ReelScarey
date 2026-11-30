@@ -13,6 +13,9 @@ var mediaGate sync.RWMutex
 
 // ReadMedia excludes a reviewed reorganization while normal media work uses paths.
 // One application owns a configuration directory through the OS instance lock.
+// Organization plans take the read side for their whole run, so they coexist
+// with each other and with ordinary media readers while WriteMedia still
+// excludes every one of them.
 func ReadMedia() func() { mediaGate.RLock(); return mediaGate.RUnlock }
 
 // TryReadMedia is the non-blocking form of ReadMedia. Reviewers use it so a
@@ -35,10 +38,13 @@ func FileIdentity(f *os.File) (string, error) { return identity(f) }
 type Error struct {
 	Code    string
 	Message string
+	// PlanID names the job that holds the conflicting resources, so the
+	// client can link straight to its live monitor.
+	PlanID string
 }
 
 func (e *Error) Error() string           { return e.Message }
-func problem(code, message string) error { return &Error{code, message} }
+func problem(code, message string) error { return &Error{Code: code, Message: message} }
 
 type Library struct {
 	Key             string `json:"key"`
@@ -147,8 +153,18 @@ type Service struct {
 	rewriteTracks    func(context.Context, *os.File, *os.File, string, []int) (string, error)
 	db               *sql.DB
 	cfg              config.Config
-	mu               sync.Mutex
-	healthMu         sync.Mutex
+	// claimMu guards the running-plan registry. It is held only for short
+	// bookkeeping sections, never across filesystem work.
+	claimMu sync.Mutex
+	// claims maps a running plan id to the resources it holds.
+	claims map[string]claimSet
+	// maxConcurrent bounds how many non-conflicting plans run at once.
+	maxConcurrent int
+	healthMu      sync.Mutex
+	// degradedMu guards degraded, which concurrent plan goroutines write.
+	degradedMu sync.Mutex
+	// linkMu guards the link swap used by publishReplacementCopy.
+	linkMu sync.Mutex
 	// degraded holds plan ids whose terminal failure could not be persisted
 	// (RS-0004): the claim loop skips them so a failed plan is never
 	// re-executed because its state write failed.
@@ -167,6 +183,25 @@ type Service struct {
 }
 
 func New(db *sql.DB, cfg config.Config) *Service { return &Service{db: db, cfg: cfg} }
+
+// SetMaxConcurrentPlans pins how many non-conflicting plans may run at once.
+// Tests use it to keep a single-plan worker; zero restores the default.
+func (s *Service) SetMaxConcurrentPlans(n int) { s.maxConcurrent = n }
+
+func (s *Service) concurrency() int {
+	if s.maxConcurrent > 0 {
+		return s.maxConcurrent
+	}
+	return maxConcurrentPlans
+}
+
+// linker returns the current link implementation under the swap lock, so a
+// concurrent replacement cannot publish with a peer's temporary override.
+func (s *Service) linker() func(*os.Root, string, string) error {
+	s.linkMu.Lock()
+	defer s.linkMu.Unlock()
+	return s.link
+}
 
 // SetProbe supplies the media verifier used by replacement workers.
 func (s *Service) SetProbe(probe func(context.Context, *os.File) (string, error)) { s.probe = probe }

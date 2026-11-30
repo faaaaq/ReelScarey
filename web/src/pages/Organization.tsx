@@ -1339,6 +1339,13 @@ function Reorganize({
                     ? "replacement"
                     : `${p.files.length} ${p.files.length === 1 ? "file" : "files"}`}{" "}
                 · {new Date(p.updated_at * 1000).toLocaleString()}
+                {" · "}
+                <Link
+                  to={`/jobs/${encodeURIComponent(p.id)}`}
+                  onClick={(event) => event.stopPropagation()}
+                >
+                  Live monitor
+                </Link>
               </summary>
               <p>{p.message}</p>
               <BatchProgress

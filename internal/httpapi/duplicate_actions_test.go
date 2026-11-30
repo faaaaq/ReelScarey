@@ -198,8 +198,11 @@ func TestApplyDuringARunningPlanFailsFastInsteadOfBlocking(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := request(f.handler, "POST", "/api/v1/organization/plans/"+second.ID+"/apply", `{}`, &f.session, true)
-	if out.Code != 409 || !strings.Contains(out.Body.String(), "organization_busy") {
+	if out.Code != 409 || !strings.Contains(out.Body.String(), "media_busy") {
 		t.Fatalf("apply during a running plan: %d %s", out.Code, out.Body)
+	}
+	if !strings.Contains(out.Body.String(), first.ID) {
+		t.Fatalf("busy apply did not name the running job: %s", out.Body)
 	}
 	var state string
 	if err := f.db.QueryRow(`SELECT state FROM organization_plans WHERE id=?`, second.ID).Scan(&state); err != nil {

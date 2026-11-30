@@ -60,7 +60,7 @@ describe("media work banner", () => {
     ).toBeVisible();
     expect(screen.getByRole("link", { name: "View job" })).toHaveAttribute(
       "href",
-      "/organization?view=jobs&plan=cleanup-1",
+      "/jobs/cleanup-1",
     );
     await user.click(
       screen.getByRole("button", { name: "Stop Removing media tracks" }),
@@ -68,6 +68,42 @@ describe("media work banner", () => {
     await waitFor(() =>
       expect(calls).toEqual(["/api/v1/organization/plans/cleanup-1/cancel"]),
     );
+  });
+
+  it("links to the job the queue is on when several run at once", async () => {
+    const fetch = vi.fn(async (url: string) => {
+      if (url.endsWith("/organization/active"))
+        return Response.json({
+          active: true,
+          plans: [
+            {
+              id: "cleanup-1",
+              state: "running",
+              kind: "track_cleanup",
+              processed: 1,
+              total: 4,
+              stoppable: true,
+            },
+            {
+              id: "delete-2",
+              state: "running",
+              kind: "removal",
+              stoppable: true,
+            },
+          ],
+          title_queue: {
+            paused: false,
+            pending: 0,
+            active_plan_id: "delete-2",
+          },
+        });
+      return undefined as unknown as Response;
+    });
+    vi.stubGlobal("fetch", fetch);
+    mount();
+    expect(
+      await screen.findByRole("link", { name: "View job (2 running)" }),
+    ).toHaveAttribute("href", "/jobs/delete-2");
   });
 
   it("pauses and stops the automatic title-update batch", async () => {

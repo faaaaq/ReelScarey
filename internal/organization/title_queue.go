@@ -39,7 +39,7 @@ func (s *Service) TitleQueue(ctx context.Context) (TitleQueueStatus, error) {
 		return out, e
 	}
 	var id, message string
-	e = s.db.QueryRowContext(ctx, `SELECT id,message FROM organization_plans WHERE state IN ('queued','running') AND json_extract(snapshot,'$.replacement.automatic_title')=1 ORDER BY id LIMIT 1`).Scan(&id, &message)
+	e = s.db.QueryRowContext(ctx, `SELECT id,message FROM organization_plans WHERE state IN ('queued','running') AND json_extract(snapshot,'$.replacement.automatic_title')=1 ORDER BY CASE WHEN state='running' THEN 0 ELSE 1 END,id LIMIT 1`).Scan(&id, &message)
 	switch {
 	case errors.Is(e, sql.ErrNoRows):
 	case e != nil:

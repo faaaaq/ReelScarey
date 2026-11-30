@@ -86,7 +86,7 @@ func (s *Service) resolveOriginalLanguage(ctx context.Context, mediaID int64) (s
 
 func (s *Service) PreviewTrackCleanup(ctx context.Context, request TrackCleanupRequest) (Plan, error) {
 	if !mediaGate.TryRLock() {
-		return Plan{}, s.busyProblem(ctx, "review cleanup again")
+		return Plan{}, s.busyProblemFor(ctx, "", "review cleanup again")
 	}
 	defer mediaGate.RUnlock()
 	if err := EnsureMediaAvailable(ctx, s.db); err != nil {

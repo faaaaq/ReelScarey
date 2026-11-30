@@ -25,7 +25,7 @@ func (s *Server) organizationError(w http.ResponseWriter, e error) {
 		case "revision_conflict", "plan_stale", "media_busy", "organization_busy", "file_changed", "destination_exists", "unsafe_path", "storage_unavailable", "work_pending":
 			status = 409
 		}
-		fail(w, status, typed.Code, typed.Message)
+		failDetail(w, status, typed.Code, typed.Message, typed.PlanID)
 		return
 	}
 	if errors.Is(e, sql.ErrNoRows) {
@@ -228,7 +228,7 @@ func (s *Server) organizationApply(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) organizationActive(w http.ResponseWriter, r *http.Request) {
-	plan, active, err := s.organization.Active(r.Context())
+	plans, err := s.organization.ActivePlans(r.Context())
 	if err != nil {
 		s.organizationError(w, err)
 		return
@@ -238,11 +238,22 @@ func (s *Server) organizationActive(w http.ResponseWriter, r *http.Request) {
 		s.organizationError(w, err)
 		return
 	}
-	if !active {
-		send(w, 200, map[string]any{"active": false, "title_queue": queue})
+	out := map[string]any{"active": len(plans) != 0, "plans": plans, "title_queue": queue}
+	if len(plans) != 0 {
+		out["plan"] = plans[0]
+	}
+	send(w, 200, out)
+}
+
+// organizationPlanLive serves one job's live monitor. It stays small enough to
+// poll once a second while the job runs.
+func (s *Server) organizationPlanLive(w http.ResponseWriter, r *http.Request) {
+	out, err := s.organization.Live(r.Context(), r.PathValue("id"))
+	if err != nil {
+		s.organizationError(w, err)
 		return
 	}
-	send(w, 200, map[string]any{"active": true, "plan": plan, "title_queue": queue})
+	send(w, 200, out)
 }
 
 type organizationFile struct {

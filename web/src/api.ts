@@ -1430,6 +1430,8 @@ export class APIError extends Error {
     message: string,
     public status: number,
     public code = "",
+    /** The job holding the conflicting resources, when the server names one. */
+    public planID = "",
   ) {
     super(message);
   }
@@ -1452,7 +1454,9 @@ export async function api<T>(
     signal: options.signal ?? AbortSignal.timeout(30000),
   });
   if (response.status === 204) return undefined as T;
-  let body: { error?: { message?: string; code?: string } } | null = null;
+  let body: {
+    error?: { message?: string; code?: string; plan_id?: string };
+  } | null = null;
   try {
     body = await response.json();
   } catch {
@@ -1470,6 +1474,7 @@ export async function api<T>(
         `The request could not be completed (HTTP ${response.status}).`,
       response.status,
       body?.error?.code ?? "",
+      body?.error?.plan_id ?? "",
     );
   }
   return body as T;

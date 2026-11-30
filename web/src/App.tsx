@@ -148,6 +148,9 @@ const Planning = lazy(() =>
 const Organization = lazy(() =>
   import("./pages/Organization").then((m) => ({ default: m.Organization })),
 );
+const JobMonitor = lazy(() =>
+  import("./pages/JobMonitor").then((m) => ({ default: m.JobMonitor })),
+);
 const YouTube = lazy(() =>
   import("./pages/YouTube").then((m) => ({ default: m.YouTube })),
 );
@@ -656,6 +659,7 @@ function AppShell() {
               <Route path="/requests" element={<AdminRequests />} />
               <Route path="/accounts" element={<Accounts />} />
               <Route path="/organization" element={<Organization />} />
+              <Route path="/jobs/:id" element={<JobMonitor />} />
               <Route path="/indexers" element={<Indexers />} />
               <Route path="/announces" element={<Announces />} />
               <Route path="/import" element={<ExistingLibrary />} />

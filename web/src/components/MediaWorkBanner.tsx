@@ -37,8 +37,22 @@ export type TitleQueue = {
 type ActiveResponse = {
   active: boolean;
   plan?: ActivePlan;
+  plans?: ActivePlan[];
   title_queue?: TitleQueue;
 };
+
+/** The job the popup links to. With several concurrent jobs the queue's own
+ * active plan wins, then the first running job, then the first queued one. */
+export function pickPlan(plans: ActivePlan[], queue?: TitleQueue) {
+  const active = queue?.active_plan_id;
+  const running = plans.filter((plan) => plan.state === "running");
+  return (
+    running.find((plan) => plan.id === active) ??
+    running[0] ??
+    plans.find((plan) => plan.id === active) ??
+    plans[0]
+  );
+}
 
 const labels: Record<string, string> = {
   track_cleanup: "Removing media tracks",
@@ -77,9 +91,11 @@ function titleQueueSummary(queue: TitleQueue) {
 }
 
 /**
- * Persistent media-work indicator. The organization worker runs one reviewed
- * plan at a time and holds the media gate while it works, so every page shows
- * what is running and how far along it is. The automatic title queue is shown
+ * Persistent media-work indicator. The organization worker runs every
+ * non-conflicting reviewed plan at once and holds the media read gate while it
+ * works, so every page shows what is running and how far along it is. The link
+ * opens the live monitor for the job this indicator describes. The automatic
+ * title queue is shown
  * here too: it can be paused (stops claiming new files) or stopped outright
  * (drops the pending work without changing any media). The state lives in the
  * saved plan and the durable queue, so navigation and reloads never lose it.
@@ -91,8 +107,9 @@ export function MediaWorkBanner() {
   const [queueBusy, setQueueBusy] = useState(false);
   const [error, setError] = useState("");
   const data = active.data;
-  const plan = data?.plan;
+  const plans = data?.plans ?? (data?.plan ? [data.plan] : []);
   const queue = data?.title_queue;
+  const plan = pickPlan(plans, queue);
   if (!data || (!plan && !queue?.pending && !queue?.paused)) return null;
 
   // A queue with work is only worth a control when it is not just the file the
@@ -239,12 +256,16 @@ export function MediaWorkBanner() {
       <Link
         to={
           plan
-            ? `/organization?view=jobs&plan=${encodeURIComponent(plan.id)}`
+            ? `/jobs/${encodeURIComponent(plan.id)}`
             : "/organization?view=jobs"
         }
         className="rs-work-link"
       >
-        {plan ? "View job" : "Open organization"}
+        {plan
+          ? plans.length > 1
+            ? `View job (${plans.length} running)`
+            : "View job"
+          : "Open organization"}
       </Link>
     </aside>
   );

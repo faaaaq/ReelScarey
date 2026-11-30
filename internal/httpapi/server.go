@@ -437,6 +437,7 @@ func New(db *sql.DB, cfg config.Config, logger *slog.Logger, assets fs.FS, versi
 	mux.HandleFunc("/api/v1/organization/plans/{id}/rollback", method(http.MethodPost, s.organizationRollback))
 	mux.HandleFunc("/api/v1/organization/plans/{id}/recover-replacement", method(http.MethodPost, s.organizationRecoverReplacement))
 	mux.HandleFunc("/api/v1/organization/plans/{id}", method(http.MethodGet, s.organizationPlan))
+	mux.HandleFunc("/api/v1/organization/plans/{id}/live", method(http.MethodGet, s.organizationPlanLive))
 	mux.HandleFunc("/api/v1/organization/plans/{id}/apply", method(http.MethodPost, s.organizationApply))
 	mux.HandleFunc("/api/v1/organization/plans/{id}/cancel", method(http.MethodPost, s.organizationCancel))
 	mux.HandleFunc("/api/v1/organization/active", method(http.MethodGet, s.organizationActive))
@@ -718,6 +719,16 @@ func send(w http.ResponseWriter, status int, value any) {
 
 func fail(w http.ResponseWriter, status int, code, message string) {
 	send(w, status, map[string]any{"error": map[string]string{"code": code, "message": message}})
+}
+
+// failDetail adds the id of the job that holds the conflicting resources, so
+// the client can link straight to that job's live monitor.
+func failDetail(w http.ResponseWriter, status int, code, message, planID string) {
+	detail := map[string]string{"code": code, "message": message}
+	if planID != "" {
+		detail["plan_id"] = planID
+	}
+	send(w, status, map[string]any{"error": detail})
 }
 
 func (s *Server) internal(w http.ResponseWriter, operation string, err error) {

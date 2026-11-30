@@ -73,13 +73,6 @@ func TestUnrelatedDeletionQueuesAndRunsBetweenCleanupFiles(t *testing.T) {
 			mediaGate.Unlock()
 		}
 	}()
-	f.s.mu.Lock()
-	serviceLocked := true
-	defer func() {
-		if serviceLocked {
-			f.s.mu.Unlock()
-		}
-	}()
 	type reviewResult struct {
 		plan Plan
 		err  error
@@ -105,14 +98,12 @@ func TestUnrelatedDeletionQueuesAndRunsBetweenCleanupFiles(t *testing.T) {
 	if result.err != nil {
 		t.Fatal(result.err)
 	}
-	// Keep the worker service lock held to model the cleanup's durable running
-	// state. Apply must queue from the reviewed journal without filesystem IO.
+	// The cleanup's durable running row is the only state Apply needs: the
+	// admission check reads it from the database, not from a process lock.
 	queued, err := f.s.Apply(ctx, result.plan.ID)
 	if err != nil || queued.State != "queued" {
 		t.Fatalf("unrelated deletion was not queued: %+v %v", queued, err)
 	}
-	f.s.mu.Unlock()
-	serviceLocked = false
 
 	worker := New(f.db, f.cfg)
 	if err = worker.Tick(ctx); err != nil {
@@ -142,9 +133,7 @@ func TestDeletionQueueRejectsOverlappingCleanupTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 	saveRunningCleanup(t, f, "cleanup", 1, "Movies/Cleanup/cleanup.mkv", 0)
-	f.s.mu.Lock()
 	_, err = f.s.Apply(ctx, review.ID)
-	f.s.mu.Unlock()
 	if err == nil {
 		t.Fatal("overlapping deletion was queued")
 	}

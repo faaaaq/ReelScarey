@@ -721,18 +721,17 @@ func (s *Service) executeReplacement(ctx context.Context, p *Plan) error {
 // A retained version and a replacement must not share an inode with a download
 // client or the independently retained discovered source.
 func (s *Service) publishReplacementCopy(ctx context.Context, root *os.Root, p Plan, v Companion, n int) error {
-	previous := s.link
-	s.link = func(*os.Root, string, string) error { return errors.New("replacement requires an independent copy") }
-	defer func() { s.link = previous }()
-	return s.publish(ctx, root, p, v, n)
+	return s.publishWith(ctx, root, p, v, n, func(*os.Root, string, string) error {
+		return errors.New("replacement requires an independent copy")
+	})
 }
 
 // RecoverReplacement requeues an interrupted swap to restore the retained
 // original. It is allowed only when the old path is vacant; a foreign file is
 // never overwritten or moved. Uncertain prior stages are left untouched.
 func (s *Service) RecoverReplacement(ctx context.Context, planID string) (Plan, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.claimMu.Lock()
+	defer s.claimMu.Unlock()
 	unlock := ReadMedia()
 	defer unlock()
 	p, e := s.Plan(ctx, planID)

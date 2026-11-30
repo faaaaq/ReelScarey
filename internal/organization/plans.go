@@ -11,6 +11,7 @@ import (
 	"os"
 	"reflect"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -347,11 +348,12 @@ var activeLabels = map[string]string{
 	"organization":  "A library organization job",
 }
 
-// busyProblem reports that one media operation at a time is already using the
-// library. The error names the operation and its progress so the owner can
-// decide to wait or stop it instead of guessing what is blocking the request.
-func (s *Service) busyProblem(ctx context.Context, retry string) error {
-	plan, active, err := s.Active(ctx)
+// busyProblemFor reports that another media operation holds the resources this
+// request needs. The error names the operation, its progress and its plan id so
+// the owner can open that job's live monitor or stop it there instead of
+// guessing what is blocking the request.
+func (s *Service) busyProblemFor(ctx context.Context, planID, retry string) error {
+	plan, active, err := s.activePlan(ctx, planID)
 	if err != nil || !active {
 		return problem("organization_busy", "Another media operation is using the library. Wait for it to finish, then "+retry+". Its progress is shown on every page.")
 	}
@@ -370,30 +372,47 @@ func (s *Service) busyProblem(ctx context.Context, retry string) error {
 	} else if plan.State == "queued" {
 		detail = " — queued, waiting to start"
 	}
-	return problem("organization_busy", fmt.Sprintf(
-		"%s%s is using the library. One media operation runs at a time, so this must wait. Watch its progress on any page, or stop it from there; then %s.",
-		label, detail, retry))
+	return &Error{Code: "organization_busy", PlanID: plan.ID, Message: fmt.Sprintf(
+		"%s%s. Other jobs keep running, but this one needs the same files, so it must wait. Open its live monitor, or stop it from there; then %s.",
+		label, detail, retry)}
 }
 
-// Active returns the plan currently executing filesystem work or the next
-// queued plan. A track cleanup remains durable-running between its files while
-// an independent queued deletion takes a turn; writes still execute one at a time.
-func (s *Service) Active(ctx context.Context) (ActivePlan, bool, error) {
-	var id, raw string
+// activePlan projects one queued or running plan. An empty id means "whichever
+// plan the worker would run first", which is what a caller without a specific
+// conflicting job needs.
+func (s *Service) activePlan(ctx context.Context, id string) (ActivePlan, bool, error) {
+	if id == "" {
+		plans, err := s.ActivePlans(ctx)
+		if err != nil || len(plans) == 0 {
+			return ActivePlan{}, false, err
+		}
+		return plans[0], true, nil
+	}
+	var raw string
 	var updated int64
-	err := s.db.QueryRowContext(ctx, `SELECT id,snapshot,updated_at FROM organization_plans WHERE state IN ('queued','running') ORDER BY CASE WHEN state='running' AND json_extract(snapshot,'$.track_cleanup') IS NULL THEN 0 WHEN state='running' THEN 1 ELSE 2 END,updated_at DESC,created_at,id LIMIT 1`).Scan(&id, &raw, &updated)
+	err := s.db.QueryRowContext(ctx, `SELECT snapshot,updated_at FROM organization_plans WHERE id=? AND state IN ('queued','running')`, id).Scan(&raw, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ActivePlan{}, false, nil
 	}
 	if err != nil {
 		return ActivePlan{}, false, err
 	}
+	out, err := s.projectActive(ctx, id, raw, updated)
+	if err != nil {
+		return ActivePlan{}, false, err
+	}
+	return out, true, nil
+}
+
+// projectActive builds the bounded summary a global indicator renders from one
+// saved plan snapshot.
+func (s *Service) projectActive(ctx context.Context, id, raw string, updated int64) (ActivePlan, error) {
 	var p Plan
 	if e := json.Unmarshal([]byte(raw), &p); e != nil {
-		return ActivePlan{}, false, e
+		return ActivePlan{}, e
 	}
 	if err := reconcileCleanupSkips(ctx, s.db, &p); err != nil {
-		return ActivePlan{}, false, err
+		return ActivePlan{}, err
 	}
 	out := ActivePlan{Progress: p.Progress, ID: id, State: "queued", Phase: p.Phase, Kind: activeKind(p), UpdatedAt: updated}
 	if p.TrackCleanup != nil {
@@ -413,11 +432,122 @@ func (s *Service) Active(ctx context.Context) (ActivePlan, bool, error) {
 	// writes can briefly disagree with it.
 	row := s.db.QueryRowContext(ctx, `SELECT state,message FROM organization_plans WHERE id=?`, id)
 	if e := row.Scan(&out.State, &out.Message); e != nil {
-		return ActivePlan{}, false, e
+		return ActivePlan{}, e
 	}
 	out.Stoppable = out.State == "queued" || p.TrackCleanup != nil ||
 		(p.Removal != nil && p.Removal.Selection != "" && p.Removal.Mode == "delete")
-	return out, true, nil
+	return out, nil
+}
+
+// Active returns the plan the worker would run first. Callers that must show
+// every concurrent job use ActivePlans.
+func (s *Service) Active(ctx context.Context) (ActivePlan, bool, error) {
+	plans, err := s.ActivePlans(ctx)
+	if err != nil {
+		return ActivePlan{}, false, err
+	}
+	if len(plans) == 0 {
+		return ActivePlan{}, false, nil
+	}
+	return plans[0], true, nil
+}
+
+// ActivePlans returns every queued or running plan, ordered so the job the
+// worker is on comes first. Non-conflicting plans run together, so a single
+// "active" plan no longer describes the worker.
+func (s *Service) ActivePlans(ctx context.Context) ([]ActivePlan, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id,snapshot,updated_at FROM organization_plans WHERE state IN ('queued','running') ORDER BY CASE WHEN state='running' AND json_extract(snapshot,'$.track_cleanup') IS NULL THEN 0 WHEN state='running' THEN 1 ELSE 2 END,updated_at DESC,created_at,id LIMIT ?`, s.concurrency()+8)
+	if err != nil {
+		return nil, err
+	}
+	type row struct {
+		id, raw string
+		updated int64
+	}
+	var saved []row
+	for rows.Next() {
+		var r row
+		if err = rows.Scan(&r.id, &r.raw, &r.updated); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		saved = append(saved, r)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ActivePlan, 0, len(saved))
+	for _, r := range saved {
+		plan, e := s.projectActive(ctx, r.id, r.raw, r.updated)
+		if e != nil {
+			return nil, e
+		}
+		out = append(out, plan)
+	}
+	return out, nil
+}
+
+// PlanLive is the bounded per-job monitor payload: the same summary the global
+// indicator renders, plus where the job sits in the queue, which jobs hold
+// resources it needs, and the resources it claims itself.
+type PlanLive struct {
+	ActivePlan
+	QueuePosition int      `json:"queue_position,omitempty"`
+	BlockedBy     []string `json:"blocked_by,omitempty"`
+	Resources     []string `json:"resources,omitempty"`
+}
+
+// Live reports one saved plan for its live monitor. It stays small enough to
+// poll once a second: the full snapshot with every reviewed file is served by
+// Plan instead.
+func (s *Service) Live(ctx context.Context, id string) (PlanLive, error) {
+	var raw string
+	var updated int64
+	if err := s.db.QueryRowContext(ctx, `SELECT snapshot,updated_at FROM organization_plans WHERE id=?`, id).Scan(&raw, &updated); err != nil {
+		return PlanLive{}, err
+	}
+	plan, err := s.projectActive(ctx, id, raw, updated)
+	if err != nil {
+		return PlanLive{}, err
+	}
+	var p Plan
+	if err := json.Unmarshal([]byte(raw), &p); err != nil {
+		return PlanLive{}, err
+	}
+	mine := planClaims(&p)
+	out := PlanLive{ActivePlan: plan, Resources: mine.keys()}
+	if plan.State != "queued" && plan.State != "running" {
+		return out, nil
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT id,snapshot FROM organization_plans WHERE state IN ('queued','running') AND id<>? ORDER BY created_at,id`, id)
+	if err != nil {
+		return PlanLive{}, err
+	}
+	defer rows.Close()
+	position := 0
+	for rows.Next() {
+		var otherID, otherRaw string
+		if err = rows.Scan(&otherID, &otherRaw); err != nil {
+			return PlanLive{}, err
+		}
+		var other Plan
+		if err = json.Unmarshal([]byte(otherRaw), &other); err != nil {
+			return PlanLive{}, err
+		}
+		if mine.conflictsWith(planClaims(&other)) {
+			out.BlockedBy = append(out.BlockedBy, otherID)
+		}
+		position++
+	}
+	if err = rows.Err(); err != nil {
+		return PlanLive{}, err
+	}
+	if plan.State == "queued" {
+		out.QueuePosition = position + 1
+	}
+	return out, nil
 }
 
 func (s *Service) Plans(ctx context.Context) ([]Plan, error) {
@@ -454,40 +584,14 @@ func (s *Service) Apply(ctx context.Context, id string) (Plan, error) {
 	if err != nil {
 		return Plan{}, err
 	}
-	permanent := initial.Removal != nil && initial.Removal.Mode == "delete"
-	if permanent && (initial.State == "completed" || initial.State == "queued" || initial.State == "running") {
+	if initial.State == "completed" || initial.State == "queued" || initial.State == "running" {
 		return initial, nil
 	}
-	// Other organization jobs still fail fast instead of waiting on the worker.
-	// A permanent deletion can be queued without touching the filesystem when a
-	// non-overlapping track cleanup is active. Execution repeats the complete
-	// review under the write gate before changing any catalog row or file.
-	deferred := false
-	requireActive := false
-	if !s.mu.TryLock() {
-		if !permanent {
-			return initial, s.busyProblem(ctx, "apply again")
-		}
-		deferred = true
-	} else {
-		defer s.mu.Unlock()
-	}
-	if !deferred {
-		if permanent {
-			if !mediaGate.TryRLock() {
-				deferred = true
-				requireActive = true
-			} else {
-				defer mediaGate.RUnlock()
-			}
-		} else {
-			unlock, ok := TryReadMedia()
-			if !ok {
-				return initial, s.busyProblem(ctx, "apply again")
-			}
-			defer unlock()
-		}
-	}
+	// A plan is admitted whenever no queued or running plan claims the same
+	// files, folders or title. Validation here only reads reviewed sources and
+	// can at worst reject conservatively, so it does not take the media gate;
+	// execution repeats the complete review under the gate before changing any
+	// catalog row or file.
 	p, e := s.Plan(ctx, id)
 	if e != nil {
 		return p, e
@@ -511,7 +615,7 @@ func (s *Service) Apply(ctx context.Context, id string) (Plan, error) {
 		return p, e
 	}
 	defer tx.Rollback()
-	if p.Phase == "planned" && !deferred {
+	if p.Phase == "planned" {
 		if p.Replacement != nil {
 			e = s.validateReplacement(ctx, root, tx, p)
 		} else if p.FolderMove != nil {
@@ -534,15 +638,11 @@ func (s *Service) Apply(ctx context.Context, id string) (Plan, error) {
 			return p, e
 		}
 	}
-	if permanent {
-		e = ensureDeletionQueueAvailable(ctx, tx, p, requireActive)
-	} else {
-		var count int
-		if e = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM organization_plans WHERE (state IN ('queued','running') OR (state='failed' AND `+unsafeOrganizationFailure+`)) AND id<>?`, id).Scan(&count); e == nil && count != 0 {
-			e = s.busyProblem(ctx, "apply again")
-		}
-	}
-	if e != nil {
+	// The admission check and the state change share one short critical
+	// section so two concurrent applies cannot both queue conflicting plans.
+	s.claimMu.Lock()
+	defer s.claimMu.Unlock()
+	if e = ensurePlanQueueAvailable(ctx, tx, p); e != nil {
 		return p, e
 	}
 	if _, e = tx.ExecContext(ctx, `UPDATE organization_plans SET state='queued',message='',updated_at=unixepoch() WHERE id=? AND state IN ('review','failed')`, id); e != nil {
@@ -677,36 +777,80 @@ func (s *Service) Run(ctx context.Context) {
 	}
 }
 
-// nextOrganizationPlan chooses durable work without materializing an
-// unbounded queue. Interrupted non-cleanup work resumes first. A queued job
-// then runs before the next track-cleanup video, so an unrelated deletion is
-// not starved behind a library-wide cleanup batch. The media write gate still
-// serializes every filesystem operation.
+// nextOrganizationPlan chooses the single plan the worker would run first.
 func (s *Service) nextOrganizationPlan(ctx context.Context) (string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id FROM organization_plans WHERE state IN ('queued','running') ORDER BY CASE WHEN state='running' AND json_extract(snapshot,'$.track_cleanup') IS NULL THEN 0 WHEN state='queued' THEN 1 ELSE 2 END,created_at,id`)
-	if err != nil {
+	ids, err := s.claimablePlans(ctx, 1)
+	if err != nil || len(ids) == 0 {
 		return "", err
 	}
+	return ids[0], nil
+}
+
+// claimablePlans selects up to limit durable plans whose claims overlap neither
+// each other nor the plans already running. Interrupted non-cleanup work
+// resumes first, then queued jobs, then the next track-cleanup video, so an
+// unrelated job is not starved behind a library-wide cleanup batch.
+func (s *Service) claimablePlans(ctx context.Context, limit int) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id,snapshot FROM organization_plans WHERE state IN ('queued','running') ORDER BY CASE WHEN state='running' AND json_extract(snapshot,'$.track_cleanup') IS NULL THEN 0 WHEN state='queued' THEN 1 ELSE 2 END,created_at,id`)
+	if err != nil {
+		return nil, err
+	}
 	defer rows.Close()
+	s.claimMu.Lock()
+	held := make([]claimSet, 0, len(s.claims))
+	for _, c := range s.claims {
+		held = append(held, c)
+	}
+	s.claimMu.Unlock()
+	s.degradedMu.Lock()
+	degraded := make(map[string]bool, len(s.degraded))
+	for id, v := range s.degraded {
+		degraded[id] = v
+	}
+	s.degradedMu.Unlock()
+	var out []string
+	chosen := make([]claimSet, 0, limit)
 	for rows.Next() {
-		var id string
-		if err = rows.Scan(&id); err != nil {
-			return "", err
+		var id, raw string
+		if err = rows.Scan(&id, &raw); err != nil {
+			return nil, err
 		}
 		// A terminal-write failure leaves the durable row running. Never execute
 		// that plan twice; continue to the next independently recoverable job.
-		if !s.degraded[id] {
-			return id, nil
+		if degraded[id] {
+			continue
+		}
+		var p Plan
+		if err = json.Unmarshal([]byte(raw), &p); err != nil {
+			return nil, err
+		}
+		c := planClaims(&p)
+		conflict := false
+		for _, other := range held {
+			if c.conflictsWith(other) {
+				conflict = true
+				break
+			}
+		}
+		for _, other := range chosen {
+			if conflict {
+				break
+			}
+			conflict = c.conflictsWith(other)
+		}
+		if conflict {
+			continue
+		}
+		out = append(out, id)
+		chosen = append(chosen, c)
+		if len(out) >= limit {
+			break
 		}
 	}
-	return "", rows.Err()
+	return out, rows.Err()
 }
 
 func (s *Service) Tick(ctx context.Context) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	mediaGate.Lock()
-	defer mediaGate.Unlock()
 	var unresolved int
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM organization_plans WHERE state='failed' AND `+unsafeOrganizationFailure+``).Scan(&unresolved); err != nil {
 		return err
@@ -714,16 +858,11 @@ func (s *Service) Tick(ctx context.Context) error {
 	if unresolved != 0 {
 		return nil
 	}
-	var id string
-	for {
-		var e error
-		id, e = s.nextOrganizationPlan(ctx)
-		if e != nil {
-			return e
-		}
-		if id != "" {
-			break
-		}
+	ids, err := s.claimablePlans(ctx, s.concurrency())
+	if err != nil {
+		return err
+	}
+	if len(ids) == 0 {
 		// An automatic title update is queued inline so it can run in this
 		// same tick: with the in-place fast path each file is seconds, and
 		// waiting a tick per file would dominate the run time.
@@ -731,11 +870,60 @@ func (s *Service) Tick(ctx context.Context) error {
 		if qe != nil || !queued {
 			return qe
 		}
+		if ids, err = s.claimablePlans(ctx, s.concurrency()); err != nil {
+			return err
+		}
 	}
+	if len(ids) == 0 {
+		return nil
+	}
+	var wg sync.WaitGroup
+	errs := make([]error, len(ids))
+	for i, id := range ids {
+		wg.Add(1)
+		go func(i int, id string) {
+			defer wg.Done()
+			errs[i] = s.runClaimed(ctx, id)
+		}(i, id)
+	}
+	wg.Wait()
+	for _, e := range errs {
+		if e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
+// runClaimed executes one plan while holding the media read gate, so ordinary
+// media readers still run alongside it while a reviewed write still excludes
+// it. The plan's claims are reserved before the durable claim so a peer
+// goroutine cannot start the same resources.
+func (s *Service) runClaimed(ctx context.Context, id string) error {
+	mediaGate.RLock()
+	defer mediaGate.RUnlock()
 	p, e := s.Plan(ctx, id)
 	if e != nil {
 		return e
 	}
+	claims := planClaims(&p)
+	s.claimMu.Lock()
+	if s.claims == nil {
+		s.claims = map[string]claimSet{}
+	}
+	for _, held := range s.claims {
+		if claims.conflictsWith(held) {
+			s.claimMu.Unlock()
+			return nil
+		}
+	}
+	s.claims[id] = claims
+	s.claimMu.Unlock()
+	defer func() {
+		s.claimMu.Lock()
+		delete(s.claims, id)
+		s.claimMu.Unlock()
+	}()
 	claimed, e := s.db.ExecContext(ctx, `UPDATE organization_plans SET state='running',updated_at=unixepoch() WHERE id=? AND state IN ('queued','running')`, id)
 	if e != nil {
 		return e
@@ -793,12 +981,14 @@ func (s *Service) recordPlanFailure(ctx context.Context, p *Plan, execErr error)
 		}
 	}
 	_, _ = s.db.ExecContext(withoutCancel, `INSERT INTO activity_events(occurred_at,kind,object_id,title,state) VALUES(unixepoch(),'organization',?,'Library organization','plan failure could not be recorded; check storage, review the plan, then restart to recover')`, p.ID)
-	// Tick holds s.mu for the whole claim-execute-fail cycle, so the degraded
-	// map needs no separate lock here; every reader runs inside Tick.
+	// Concurrent plan goroutines record failures, so the degraded map needs its
+	// own lock; every reader takes it too.
+	s.degradedMu.Lock()
 	if s.degraded == nil {
 		s.degraded = map[string]bool{}
 	}
 	s.degraded[p.ID] = true
+	s.degradedMu.Unlock()
 }
 
 // recordSafePhases captures the failed_safe phase whenever the original files
@@ -920,10 +1110,12 @@ func (s *Service) CancelQueued(ctx context.Context, id string) (Plan, error) {
 			return p, problem("invalid_selection", "Only track cleanup and permanent deletion can be stopped while they run; other jobs finish the file they are working on.")
 		}
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	// Take the media gate before the claim registry: runClaimed holds them in
+	// that order, and a reversed order would deadlock the two.
 	unlock := ReadMedia()
 	defer unlock()
+	s.claimMu.Lock()
+	defer s.claimMu.Unlock()
 	p, e := s.Plan(ctx, id)
 	if e != nil {
 		return p, e
