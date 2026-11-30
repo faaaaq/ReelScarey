@@ -178,14 +178,12 @@ describe("foundation UI", () => {
       main.queryByRole("link", { name: "Organize Files" }),
     ).not.toBeInTheDocument();
     await userEvent.click(main.getByRole("link", { name: "Media Management" }));
-    expect(await screen.findByText("Collections & folders")).toBeVisible();
+    expect(await screen.findByText("Libraries")).toBeVisible();
     expect(
       screen.getByRole("link", { name: "Reorganize registered files" }),
     ).toHaveAttribute("href", "/organization");
-    expect(screen.getByLabelText("Collection name 3")).toHaveValue("Anime");
-    expect(
-      screen.getByRole("button", { name: "Add collection" }),
-    ).toBeVisible();
+    expect(screen.getAllByLabelText("Folder")[0]).toHaveValue("Movies");
+    expect(screen.getByRole("button", { name: "Add library" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Save Changes" })).toBeNull();
   });
 

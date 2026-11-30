@@ -116,8 +116,8 @@ func TestPopulatedDatabaseUpgradeAddsEvidenceAndPlaybackState(t *testing.T) {
 	}
 	defer upgraded.Close()
 	version, err := database.Version(ctx, upgraded)
-	if err != nil || version != 120 {
-		t.Fatalf("schema version = %d, want 120: %v", version, err)
+	if err != nil || version != 121 {
+		t.Fatalf("schema version = %d, want 121: %v", version, err)
 	}
 	var title, origin, evidence string
 	var duration int

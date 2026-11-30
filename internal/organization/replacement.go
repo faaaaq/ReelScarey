@@ -301,6 +301,12 @@ func (s *Service) PreviewRollback(ctx context.Context, planID string) (Plan, err
 	if old.Replacement != nil && old.Replacement.MetadataOnly {
 		return Plan{}, problem("invalid_selection", "This job only changed the embedded title and kept no video copy. Review a new title update to change it again.")
 	}
+	if old.LibraryMove != nil {
+		if old.State != "completed" {
+			return Plan{}, problem("invalid_selection", "Choose a completed relocation to undo.")
+		}
+		return s.previewLibraryRelocate(ctx, old.LibraryMove.Key, old.LibraryMove.From)
+	}
 	if old.State == "completed" && old.Replacement == nil {
 		return s.previewMoveRollback(ctx, old)
 	}

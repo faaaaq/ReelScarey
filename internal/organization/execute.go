@@ -130,6 +130,9 @@ func (s *Service) execute(ctx context.Context, p *Plan) error {
 	if p.FolderMove != nil {
 		return s.executeFolder(ctx, p)
 	}
+	if p.LibraryMove != nil {
+		return s.executeLibraryMove(ctx, p)
+	}
 	root, _, e := s.openRoot(p.Root)
 	if e != nil {
 		return e

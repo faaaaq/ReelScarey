@@ -429,6 +429,7 @@ func New(db *sql.DB, cfg config.Config, logger *slog.Logger, assets fs.FS, versi
 	mux.HandleFunc("/api/v1/organization/files", method(http.MethodGet, s.organizationFiles))
 	mux.HandleFunc("/api/v1/organization/files/{id}/health", method(http.MethodPost, s.organizationFileHealth))
 	mux.HandleFunc("/api/v1/organization/plans", s.organizationPlans)
+	mux.HandleFunc("/api/v1/organization/libraries/{key}/relocate", method(http.MethodPost, s.organizationRelocate))
 	mux.HandleFunc("/api/v1/subtitles/track-cleanup", method(http.MethodPost, s.trackCleanup))
 	mux.HandleFunc("/api/v1/library/deletion", method(http.MethodPost, s.libraryDeletion))
 	mux.HandleFunc("/api/v1/organization/removal", method(http.MethodPost, s.organizationRemoval))

@@ -3,7 +3,10 @@ import userEvent from "@testing-library/user-event";
 import { Theme } from "@radix-ui/themes";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
-import { LibraryRootsEditor } from "../components/LibraryRootsEditor";
+import {
+  LibrariesSettings,
+  type LibrariesConfig,
+} from "../components/LibrariesSettings";
 import { ExistingLibrary } from "../pages/ExistingLibrary";
 import { setCSRFToken } from "../api";
 
@@ -45,6 +48,61 @@ const roots = {
   ],
 };
 
+const libraries: LibrariesConfig = {
+  revision: 7,
+  main_root: "/media",
+  libraries: [
+    {
+      key: "movies",
+      name: "Movies",
+      folder: "Movies",
+      content: "movie",
+      preset: "legacy",
+      movie_template: "",
+      series_template: "",
+      episode_template: "",
+      path: "/media/Movies",
+      builtin: true,
+      titles: 42,
+      scan_roots: [
+        { path: "Movies", available: true, default: true },
+        { path: "Movies 4K", available: true, default: false },
+      ],
+      scan_roots_configured: true,
+    },
+    {
+      key: "tv",
+      name: "TV Shows",
+      folder: "TV Shows",
+      content: "series",
+      preset: "legacy",
+      movie_template: "",
+      series_template: "",
+      episode_template: "",
+      path: "/media/TV Shows",
+      builtin: true,
+      titles: 3,
+      scan_roots: [{ path: "TV Shows", available: true, default: true }],
+      scan_roots_configured: false,
+    },
+    {
+      key: "anime",
+      name: "Anime",
+      folder: "Anime",
+      content: "mixed",
+      preset: "legacy",
+      movie_template: "",
+      series_template: "",
+      episode_template: "",
+      path: "/media/Anime",
+      builtin: true,
+      titles: 0,
+      scan_roots: [{ path: "Anime", available: false, default: true }],
+      scan_roots_configured: false,
+    },
+  ],
+};
+
 function mockFetch(handler: (url: string, options?: RequestInit) => Response) {
   const fetch = vi.fn(async (url: string, options?: RequestInit) =>
     handler(url, options),
@@ -53,79 +111,97 @@ function mockFetch(handler: (url: string, options?: RequestInit) => Response) {
   return fetch;
 }
 
-describe("library roots editor", () => {
-  it("adds and removes scan roots and saves them with CSRF", async () => {
+describe("libraries settings", () => {
+  it("shows each library's resolved path and saves folders with scan roots", async () => {
     setCSRFToken("fixture-csrf");
-    let current = roots;
     const fetch = mockFetch((url, options) => {
-      if (url.endsWith("/library/roots") && options?.method === "PUT") {
-        const body = JSON.parse(String(options.body));
-        current = {
-          ...current,
-          revision: current.revision + 1,
-          libraries: current.libraries.map((library) =>
-            library.key === "movies"
-              ? {
-                  ...library,
-                  configured: true,
-                  roots: body.libraries
-                    .find((item: { key: string }) => item.key === "movies")
-                    .roots.map((path: string) => ({
-                      path,
-                      available: true,
-                      default: false,
-                    })),
-                }
-              : library,
-          ),
-        };
-        return Response.json(current);
+      if (url.endsWith("/organization") && options?.method === "PUT") {
+        return Response.json(libraries);
       }
-      return Response.json(current);
+      return Response.json(libraries);
     });
     render(
       <Theme>
-        <LibraryRootsEditor />
+        <MemoryRouter>
+          <LibrariesSettings config={libraries} saved={() => {}} />
+        </MemoryRouter>
       </Theme>,
     );
-    expect(await screen.findByText("Library roots")).toBeVisible();
-    expect(await screen.findByText("Anime")).toBeVisible();
-    expect(screen.getByText(/This folder is unavailable/)).toBeVisible();
+    expect(await screen.findByText("Libraries")).toBeVisible();
+    expect(screen.getByText("/media/Movies")).toBeVisible();
+    expect(screen.getByText("/media/TV Shows")).toBeVisible();
+    expect(screen.getByText(/42 titles/)).toBeVisible();
+    const folder = screen.getAllByLabelText("Folder")[0];
+    await userEvent.clear(folder);
+    await userEvent.type(folder, "Films");
     await userEvent.click(
-      screen.getAllByRole("button", { name: "Remove root" })[0],
-    );
-    await userEvent.click(
-      screen.getAllByRole("button", { name: "Add scan root" })[0],
-    );
-    const input = screen.getByLabelText("Movies scan root 2");
-    await userEvent.type(input, "Movies 3D");
-    await userEvent.click(
-      screen.getByRole("button", { name: "Save library roots" }),
+      screen.getByRole("button", { name: "Save libraries" }),
     );
     await waitFor(() =>
       expect(
         fetch.mock.calls.some(
           ([url, options]) =>
-            url.endsWith("/library/roots") && options?.method === "PUT",
+            url.endsWith("/organization") && options?.method === "PUT",
         ),
       ).toBe(true),
     );
     const call = fetch.mock.calls.find(
       ([url, options]) =>
-        url.endsWith("/library/roots") && options?.method === "PUT",
+        url.endsWith("/organization") && options?.method === "PUT",
     );
-    expect(JSON.parse(String(call?.[1]?.body))).toEqual({
-      revision: 5,
-      libraries: [
-        { key: "movies", roots: ["Movies 4K", "Movies 3D"] },
-        { key: "tv", roots: ["TV Shows"] },
-        { key: "anime", roots: ["Anime"] },
-        { key: "music", roots: ["music"] },
-      ],
+    const body = JSON.parse(String(call?.[1]?.body));
+    expect(body.revision).toBe(7);
+    expect(body.libraries[0]).toMatchObject({
+      key: "movies",
+      folder: "Films",
+      scan_roots: [{ path: "Movies" }, { path: "Movies 4K" }],
     });
     expect(call?.[1]?.headers).toMatchObject({
       "X-CSRF-Token": "fixture-csrf",
     });
+  });
+
+  it("reviews a relocation without moving files", async () => {
+    const fetch = mockFetch((url, options) => {
+      if (
+        url.endsWith("/organization/libraries/movies/relocate") &&
+        options?.method === "POST"
+      ) {
+        return Response.json(
+          { id: "move-1", state: "review" },
+          { status: 201 },
+        );
+      }
+      return Response.json(libraries);
+    });
+    render(
+      <Theme>
+        <MemoryRouter>
+          <LibrariesSettings config={libraries} saved={() => {}} />
+        </MemoryRouter>
+      </Theme>,
+    );
+    await userEvent.click(
+      (await screen.findAllByRole("button", { name: "Relocate" }))[0],
+    );
+    const input = await screen.findByLabelText("New folder");
+    await userEvent.clear(input);
+    await userEvent.type(input, "Films");
+    await userEvent.click(screen.getByRole("button", { name: "Review move" }));
+    await waitFor(() =>
+      expect(
+        fetch.mock.calls.some(([url]) =>
+          url.endsWith("/organization/libraries/movies/relocate"),
+        ),
+      ).toBe(true),
+    );
+    const call = fetch.mock.calls.find(([url]) =>
+      url.endsWith("/organization/libraries/movies/relocate"),
+    );
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ folder: "Films" });
+    expect(
+      await screen.findByRole("link", { name: "Review and apply the move" }),
+    ).toHaveAttribute("href", "/organization?plan=move-1");
   });
 });
 

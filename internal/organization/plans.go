@@ -330,6 +330,8 @@ func activeKind(p Plan) string {
 		return "replacement"
 	case p.FolderMove != nil:
 		return "folder_move"
+	case p.LibraryMove != nil:
+		return "library_move"
 	default:
 		return "organization"
 	}
@@ -345,6 +347,7 @@ var activeLabels = map[string]string{
 	"deletion":      "Deleting library files",
 	"replacement":   "Replacing a library file",
 	"folder_move":   "Moving a library folder",
+	"library_move":  "Relocating a library",
 	"organization":  "A library organization job",
 }
 
@@ -631,6 +634,8 @@ func (s *Service) Apply(ctx context.Context, id string) (Plan, error) {
 				return p, problem("source_changed", "The reviewed folder locations changed.")
 			}
 			e = s.validateFolder(ctx, root, tx, p, !src)
+		} else if p.LibraryMove != nil {
+			e = s.validateLibraryMove(ctx, root, tx, p, false)
 		} else {
 			e = s.validate(ctx, root, tx, p, false)
 		}

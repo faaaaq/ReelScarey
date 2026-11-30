@@ -55,6 +55,14 @@ type Library struct {
 	MovieTemplate   string `json:"movie_template"`
 	SeriesTemplate  string `json:"series_template"`
 	EpisodeTemplate string `json:"episode_template"`
+	// The fields below are derived for the settings page and are never
+	// persisted. Update ignores them, and config() leaves them empty so plan
+	// snapshots stay comparable.
+	Path         string     `json:"path,omitempty"`
+	Builtin      bool       `json:"builtin,omitempty"`
+	Titles       int        `json:"titles,omitempty"`
+	ScanRoots    []ScanRoot `json:"scan_roots,omitempty"`
+	ScanRootsSet bool       `json:"scan_roots_configured,omitempty"`
 }
 type Config struct {
 	Revision  int       `json:"revision"`
@@ -135,6 +143,7 @@ type Plan struct {
 	Root                string        `json:"root"`
 	Phase               string        `json:"phase"`
 	FolderMove          *FolderMove   `json:"folder_move,omitempty"`
+	LibraryMove         *LibraryMove  `json:"library_move,omitempty"`
 	Replacement         *Replacement  `json:"replacement,omitempty"`
 	UpdateEmbeddedTitle bool          `json:"update_embedded_title,omitempty"`
 	EmbeddedTitle       string        `json:"embedded_title,omitempty"`
@@ -146,6 +155,18 @@ type FolderMove struct {
 	Copy        bool            `json:"copy,omitempty"`
 	Stage       string          `json:"stage,omitempty"`
 	StageID     string          `json:"stage_identity,omitempty"`
+}
+
+// LibraryMove relocates one library's whole folder and rewrites every
+// registered path below it. It is reviewed and applied like any other plan, so
+// the rename and the reference rewrite share one journal and one rollback.
+type LibraryMove struct {
+	Key         string `json:"key"`
+	From        string `json:"from"`
+	To          string `json:"to"`
+	Identity    string `json:"identity"`
+	Directories int    `json:"directories"`
+	Files       int    `json:"files"`
 }
 type Service struct {
 	originalLanguage func(context.Context, string, int64) (string, error)

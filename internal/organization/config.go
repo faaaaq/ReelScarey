@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"unicode"
@@ -34,7 +35,66 @@ func defaults(movie, series string) []Library {
 		{Key: "anime", Name: "Anime", Folder: "Anime", Content: "mixed", Preset: "legacy"},
 	}
 }
-func (s *Service) Get(ctx context.Context) (Config, error) { return s.config(ctx, s.db) }
+func (s *Service) Get(ctx context.Context) (Config, error) {
+	out, err := s.config(ctx, s.db)
+	if err != nil {
+		return out, err
+	}
+	if err = s.decorate(ctx, s.db, &out); err != nil {
+		return out, err
+	}
+	return out, nil
+}
+
+// decorate fills the read-only fields the settings page shows: the resolved
+// absolute folder, whether the library is built in, how many titles are
+// assigned to it, and the scan roots it currently discovers files from.
+func (s *Service) decorate(ctx context.Context, q query, c *Config) error {
+	_, configured, err := s.rootsState(ctx)
+	if err != nil {
+		return err
+	}
+	titles := map[string]int{}
+	rows, err := q.QueryContext(ctx, `SELECT library_key,COUNT(*) FROM media_organization WHERE library_key<>'' GROUP BY library_key`)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var key string
+		var count int
+		if err = rows.Scan(&key, &count); err != nil {
+			rows.Close()
+			return err
+		}
+		titles[key] = count
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	for n := range c.Libraries {
+		l := &c.Libraries[n]
+		l.Path = filepath.ToSlash(filepath.Join(s.cfg.MediaDir, filepath.FromSlash(l.Folder)))
+		l.Builtin = builtinKeys[l.Key]
+		l.Titles = titles[l.Key]
+		paths, custom := configured[l.Key]
+		l.ScanRootsSet = custom && len(paths) > 0
+		if !l.ScanRootsSet {
+			paths = nil
+			if def := DefaultScanRoot(*l, scanKind(l.Key, *l)); def != "" {
+				paths = []string{def}
+			}
+		}
+		l.ScanRoots = make([]ScanRoot, 0, len(paths))
+		for _, p := range paths {
+			l.ScanRoots = append(l.ScanRoots, s.rootEntry(p, !l.ScanRootsSet))
+		}
+	}
+	return nil
+}
+
+var builtinKeys = map[string]bool{"movies": true, "tv": true, "anime": true}
 
 type query interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
@@ -61,6 +121,13 @@ func (s *Service) Update(ctx context.Context, in Config) (Config, error) {
 	}
 	seen := map[string]bool{}
 	folders := []string{}
+	roots := map[string][]string{}
+	previous := map[string]string{}
+	if saved, e := s.config(ctx, s.db); e == nil {
+		for _, library := range saved.Libraries {
+			previous[library.Key] = library.Folder
+		}
+	}
 	for n := range in.Libraries {
 		l := &in.Libraries[n]
 		l.Name = strings.TrimSpace(l.Name)
@@ -69,6 +136,32 @@ func (s *Service) Update(ctx context.Context, in Config) (Config, error) {
 			return Config{}, problem("invalid_organization", "Each library needs a unique stable key, a name and a safe relative folder.")
 		}
 		seen[l.Key] = true
+		// A nil scan_roots list means "leave the saved discovery roots alone";
+		// an explicit empty list clears the override and returns to the default.
+		if l.ScanRoots != nil {
+			paths := make([]string, 0, len(l.ScanRoots))
+			for _, root := range l.ScanRoots {
+				// A root equal to the library's own folder is the implicit
+				// default, so it never needs to exist yet and never needs to be
+				// stored as an override. The saved folder counts too, because a
+				// client may round-trip the roots it read before renaming.
+				clean := normalizeRoot(root.Path)
+				if strings.EqualFold(clean, normalizeRoot(l.Folder)) || strings.EqualFold(clean, normalizeRoot(previous[l.Key])) {
+					continue
+				}
+				paths = append(paths, root.Path)
+			}
+			if len(paths) == 0 {
+				roots[l.Key] = []string{}
+			} else {
+				checked, e := s.validateRootSet(paths)
+				if e != nil {
+					return Config{}, e
+				}
+				roots[l.Key] = checked
+			}
+		}
+		l.Path, l.Builtin, l.Titles, l.ScanRoots, l.ScanRootsSet = "", false, 0, nil, false
 		switch l.Content {
 		case "movie", "series", "mixed":
 		default:
@@ -154,6 +247,11 @@ func (s *Service) Update(ctx context.Context, in Config) (Config, error) {
 	n, _ := result.RowsAffected()
 	if n != 1 {
 		return Config{}, problem("revision_conflict", "Organization settings changed. Reload before saving.")
+	}
+	if len(roots) > 0 {
+		if e = s.saveRoots(ctx, tx, roots); e != nil {
+			return Config{}, e
+		}
 	}
 	// Existing assignments must remain compatible with their media types.
 	rows, e = tx.QueryContext(ctx, `SELECT a.library_key,m.kind FROM media_organization a JOIN media_items m ON m.id=a.media_id`)

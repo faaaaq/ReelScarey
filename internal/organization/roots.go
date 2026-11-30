@@ -85,8 +85,12 @@ func DefaultScanRoot(l Library, kind string) string {
 }
 
 func (s *Service) rootsState(ctx context.Context) (int, map[string][]string, error) {
+	return rootsStateIn(ctx, s.db)
+}
+
+func rootsStateIn(ctx context.Context, q query) (int, map[string][]string, error) {
 	revision, raw := 1, "{}"
-	err := s.db.QueryRowContext(ctx, `SELECT revision,roots FROM library_root_config WHERE id=1`).Scan(&revision, &raw)
+	err := q.QueryRowContext(ctx, `SELECT revision,roots FROM library_root_config WHERE id=1`).Scan(&revision, &raw)
 	if err != nil && err != sql.ErrNoRows {
 		return 0, nil, err
 	}
@@ -97,6 +101,29 @@ func (s *Service) rootsState(ctx context.Context) (int, map[string][]string, err
 		}
 	}
 	return revision, roots, nil
+}
+
+// saveRoots merges reviewed discovery roots into the saved map inside the
+// caller's transaction. An empty list removes the override so the library
+// returns to its default scan folder.
+func (s *Service) saveRoots(ctx context.Context, tx *sql.Tx, updates map[string][]string) error {
+	_, current, err := rootsStateIn(ctx, tx)
+	if err != nil {
+		return err
+	}
+	for key, paths := range updates {
+		if len(paths) == 0 {
+			delete(current, key)
+			continue
+		}
+		current[key] = paths
+	}
+	raw, err := json.Marshal(current)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE library_root_config SET roots=?,revision=revision+1 WHERE id=1`, string(raw))
+	return err
 }
 
 func (s *Service) rootEntry(path string, def bool) ScanRoot {

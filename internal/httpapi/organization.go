@@ -433,6 +433,23 @@ func (s *Server) organizationTrackMetadata(w http.ResponseWriter, r *http.Reques
 	send(w, 201, out)
 }
 
+func (s *Server) organizationRelocate(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Folder string `json:"folder"`
+	}
+	if !decodeJSON(w, r, &in) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	defer cancel()
+	out, err := s.organization.PreviewLibraryRelocate(ctx, r.PathValue("key"), in.Folder)
+	if err != nil {
+		s.organizationError(w, err)
+		return
+	}
+	send(w, 201, out)
+}
+
 func (s *Server) organizationRollback(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &struct{}{}) {
 		return

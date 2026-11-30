@@ -12,10 +12,9 @@ import {
 } from "../api";
 import { PageHeading, RequestState } from "../components";
 import {
-  CollectionSettings,
-  type CollectionConfig,
-} from "../components/CollectionSettings";
-import { LibraryRootsEditor } from "../components/LibraryRootsEditor";
+  LibrariesSettings,
+  type LibrariesConfig,
+} from "../components/LibrariesSettings";
 import { useResource } from "../useResource";
 import { UnsavedRouteGuard } from "../UnsavedRouteGuard";
 import {
@@ -465,36 +464,6 @@ function GeneralSettings() {
                 </FormGroup>
               </FieldSet>
               <FieldSet
-                legend="Default folders"
-                description={
-                  <>
-                    Used only when no collection rules are saved. Collections,
-                    including Anime, are managed in{" "}
-                    <Link to="/settings/media">Media Management</Link>. Saving
-                    creates no folders.
-                  </>
-                }
-              >
-                <FormGroup label="Movie folder" htmlFor="movie-folder">
-                  <TextField.Root
-                    id="movie-folder"
-                    value={form.movie_folder}
-                    onChange={(e) => update("movie_folder", e.target.value)}
-                    maxLength={80}
-                    required
-                  />
-                </FormGroup>
-                <FormGroup label="TV folder" htmlFor="series-folder">
-                  <TextField.Root
-                    id="series-folder"
-                    value={form.series_folder}
-                    onChange={(e) => update("series_folder", e.target.value)}
-                    maxLength={80}
-                    required
-                  />
-                </FormGroup>
-              </FieldSet>
-              <FieldSet
                 legend="File imports"
                 description="Controls how completed downloads enter the library. ReelScarey still uses private, no-overwrite hardlinks inside the library for publication and reorganization."
               >
@@ -688,24 +657,23 @@ function GeneralSettings() {
 }
 
 function MediaSettings() {
-  const collections = useResource<CollectionConfig>("/organization");
+  const libraries = useResource<LibrariesConfig>("/organization");
   return (
     <PageBody>
       <PageHeading title="Media Management" />
       <RequestState
-        loading={collections.loading}
-        error={collections.error}
-        code={collections.code}
-        retry={collections.reload}
+        loading={libraries.loading}
+        error={libraries.error}
+        code={libraries.code}
+        retry={libraries.reload}
       />
-      {collections.data?.libraries && (
-        <CollectionSettings
-          key={collections.data.revision}
-          config={collections.data}
-          saved={collections.reload}
+      {libraries.data?.libraries && (
+        <LibrariesSettings
+          key={libraries.data.revision}
+          config={libraries.data}
+          saved={libraries.reload}
         />
       )}
-      <LibraryRootsEditor />
       <FieldSet legend="Related">
         <ul className="adm-settings-list">
           <li>

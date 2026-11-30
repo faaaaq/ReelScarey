@@ -45,7 +45,7 @@ import (
 	"github.com/faaaaq/ReelScarey/web"
 )
 
-var version = "0.54.63"
+var version = "0.54.64"
 
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
