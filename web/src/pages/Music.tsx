@@ -1,4 +1,5 @@
 import { LibraryDeletion, selectionClick } from "../components/LibraryDeletion";
+import { FolderField } from "../components/FolderPicker";
 import {
   MusicEditButton,
   MusicLibraryEditor,
@@ -1071,10 +1072,11 @@ function MusicArtistDetail({ id }: { id?: string }) {
                   <option value="opus">Opus</option>
                 </select>
               </label>
-              <TextField.Root
-                aria-label="Destination root"
+              <FolderField
+                ariaLabel="Destination root"
                 value={downloadRoot}
-                onChange={(event) => setDownloadRoot(event.target.value)}
+                onChange={setDownloadRoot}
+                libraryKey="music"
                 disabled={Boolean(downloadJobID)}
               />
             </div>
@@ -2223,17 +2225,19 @@ export function MusicAlbumPage() {
         }
       >
         <form onSubmit={(e) => void startImport(e)} className="mus-search">
-          <TextField.Root
-            aria-label="Completed folder"
-            placeholder="Album"
+          <FolderField
+            ariaLabel="Completed folder"
             value={importPath}
-            onChange={(e) => setImportPath(e.target.value)}
+            onChange={setImportPath}
+            libraryKey="music"
+            root="downloads"
+            title="Choose the completed album folder"
           />
-          <TextField.Root
-            aria-label="Destination root"
-            placeholder="Music"
+          <FolderField
+            ariaLabel="Destination root"
             value={importRoot}
-            onChange={(e) => setImportRoot(e.target.value)}
+            onChange={setImportRoot}
+            libraryKey="music"
           />
           <Button type="submit" disabled={pending || !importPath.trim()}>
             Import

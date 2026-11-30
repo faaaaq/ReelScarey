@@ -23,6 +23,7 @@ import {
   ToolbarSection,
 } from "../ui";
 import { PageHeading, RequestState } from "../components";
+import { FolderField } from "../components/FolderPicker";
 import {
   api,
   messageFor,
@@ -528,10 +529,11 @@ export function MusicDiscover() {
                     <option value="opus">Opus</option>
                   </select>
                 </label>
-                <TextField.Root
-                  aria-label="Link destination root"
+                <FolderField
+                  ariaLabel="Link destination root"
                   value={linkRoot}
-                  onChange={(event) => setLinkRoot(event.target.value)}
+                  onChange={setLinkRoot}
+                  libraryKey="music"
                 />
                 <Button
                   disabled={selected.length === 0 || linkPending}

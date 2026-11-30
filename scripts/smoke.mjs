@@ -151,6 +151,15 @@ try {
   assert.equal(listing.dir, '')
   assert.ok(listing.entries.some((entry) => entry.path === 'Features'), `browse entries: ${JSON.stringify(listing.entries)}`)
   assert.equal((await authenticated('/api/v1/library/roots/browse?key=movies&dir=..%2Fetc')).status, 409)
+  // The picker also walks the downloads root for the settings that name a
+  // folder below it.
+  await mkdir(path.join(env.REELSCAREY_DOWNLOADS_DIR, 'complete', 'Album'), { recursive: true })
+  const downloads = await authenticated('/api/v1/library/roots/browse?key=music&root=downloads&dir=complete')
+  assert.equal(downloads.status, 200)
+  const downloadsListing = await downloads.json()
+  assert.equal(downloadsListing.root, 'downloads')
+  assert.ok(downloadsListing.entries.some((entry) => entry.path === 'complete/Album'), `downloads entries: ${JSON.stringify(downloadsListing.entries)}`)
+  assert.equal((await authenticated('/api/v1/library/roots/browse?key=music&root=elsewhere&dir=')).status, 400)
   const scanStart = await authenticated('/api/v1/library/imports', { method: 'POST', body: JSON.stringify({ kind: 'movie' }) })
   assert.equal(scanStart.status, 202)
   const scanId = (await scanStart.json()).id

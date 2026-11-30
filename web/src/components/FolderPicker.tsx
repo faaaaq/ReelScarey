@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { Button } from "@radix-ui/themes";
-import { ChevronUp, Folder, FolderOpen } from "lucide-react";
+import { Button, TextField } from "@radix-ui/themes";
+import { ChevronUp, Folder, FolderOpen, FolderSearch } from "lucide-react";
 import { api, messageFor } from "../api";
 import { Alert, Modal } from "../ui";
 
@@ -8,40 +8,48 @@ export type BrowseEntry = { name: string; path: string };
 
 export type BrowseListing = {
   key: string;
+  root: string;
   dir: string;
   parent: string;
   entries: BrowseEntry[];
   truncated: boolean;
 };
 
-/** The folder one level above a relative path, or "" at the media root. */
+/** The folder one level above a relative path, or "" at the browsable root. */
 function browseParent(dir: string) {
   const index = dir.lastIndexOf("/");
   return index < 0 ? "" : dir.slice(0, index);
 }
 
 /**
- * Picks one folder below the media root by browsing it, so a scan folder never
- * has to be typed by hand. Only folders the server would accept as a scan root
- * are listed.
+ * Picks one folder by browsing a root the server can enumerate, so a path never
+ * has to be typed by hand. Only folders are listed, and only folders the server
+ * would accept for that setting.
  */
 export function FolderPicker({
   open,
   onOpenChange,
   libraryKey,
+  root = "media",
+  title = "Choose a folder",
   initialDir,
+  mustNotExist = false,
   onPick,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   libraryKey: string;
+  root?: "media" | "downloads";
+  title?: string;
   initialDir: string;
+  mustNotExist?: boolean;
   onPick: (path: string) => void;
 }) {
   const [dir, setDir] = useState(initialDir);
   const [listing, setListing] = useState<BrowseListing>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const rootLabel = root === "downloads" ? "Downloads root" : "Media root";
 
   useEffect(() => {
     if (open) {
@@ -57,7 +65,7 @@ export function FolderPicker({
     setBusy(true);
     setError("");
     api<BrowseListing>(
-      `/library/roots/browse?key=${encodeURIComponent(libraryKey)}&dir=${encodeURIComponent(dir)}`,
+      `/library/roots/browse?key=${encodeURIComponent(libraryKey)}&root=${encodeURIComponent(root)}&dir=${encodeURIComponent(dir)}`,
     )
       .then((next) => {
         if (live) setListing(next);
@@ -71,16 +79,19 @@ export function FolderPicker({
     return () => {
       live = false;
     };
-  }, [open, libraryKey, dir]);
+  }, [open, libraryKey, root, dir]);
 
   const crumbs = dir ? dir.split("/") : [];
+  const taken =
+    mustNotExist &&
+    (listing?.entries ?? []).some((entry) => entry.path === dir);
 
   return (
     <Modal
       open={open}
       onOpenChange={onOpenChange}
-      title="Choose a scan folder"
-      description="Browse below the media root and pick the folder to scan. Only folders are listed."
+      title={title}
+      description={`Browse below the ${rootLabel.toLowerCase()} and pick a folder. Only folders are listed.`}
       size="medium"
       footer={
         <>
@@ -92,7 +103,7 @@ export function FolderPicker({
               onPick(dir);
               onOpenChange(false);
             }}
-            disabled={busy || !!error}
+            disabled={busy || !!error || taken}
           >
             <FolderOpen size={16} aria-hidden="true" />
             Use this folder
@@ -107,7 +118,7 @@ export function FolderPicker({
           onClick={() => setDir("")}
           disabled={busy || dir === ""}
         >
-          Media root
+          {rootLabel}
         </Button>
         {crumbs.map((name, index) => (
           <Button
@@ -122,7 +133,7 @@ export function FolderPicker({
         ))}
       </nav>
       {error && <Alert kind="danger">{error}</Alert>}
-      {busy && <p className="adm-hint">Loading folders…</p>}
+      {busy && <p className="adm-hint">Loading folders...</p>}
       {!busy && (
         <div className="rs-browse-list" role="listbox" aria-label="Folders">
           {dir !== "" && (
@@ -163,8 +174,71 @@ export function FolderPicker({
         </div>
       )}
       <p className="adm-hint">
-        Selected: <code className="adm-path">{dir || "(media root)"}</code>
+        Selected:{" "}
+        <code className="adm-path">
+          {dir || `(${rootLabel.toLowerCase()})`}
+        </code>
       </p>
+      {taken && (
+        <Alert kind="warning">
+          That folder already exists. Pick a new folder name instead.
+        </Alert>
+      )}
     </Modal>
+  );
+}
+
+/**
+ * A folder text field with a Browse button that opens the picker. The field
+ * stays editable so a path can still be pasted.
+ */
+export function FolderField({
+  value,
+  onChange,
+  ariaLabel,
+  libraryKey,
+  title,
+  root = "media",
+  disabled = false,
+  mustNotExist = false,
+}: {
+  value: string;
+  onChange: (path: string) => void;
+  ariaLabel: string;
+  libraryKey: string;
+  title?: string;
+  root?: "media" | "downloads";
+  disabled?: boolean;
+  mustNotExist?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="rs-row">
+      <TextField.Root
+        aria-label={ariaLabel}
+        value={value}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.value)}
+      />
+      <Button
+        variant="soft"
+        aria-label={`Browse for ${ariaLabel.toLowerCase()}`}
+        disabled={disabled}
+        onClick={() => setOpen(true)}
+      >
+        <FolderSearch size={16} aria-hidden="true" />
+        Browse
+      </Button>
+      <FolderPicker
+        open={open}
+        onOpenChange={setOpen}
+        libraryKey={libraryKey}
+        root={root}
+        title={title ?? `Choose ${ariaLabel.toLowerCase()}`}
+        initialDir={value}
+        mustNotExist={mustNotExist}
+        onPick={onChange}
+      />
+    </div>
   );
 }

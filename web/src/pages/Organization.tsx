@@ -7,8 +7,10 @@ import { TrackCleanup } from "./TrackCleanup";
 import { ConfirmDialog, PageBody } from "../ui";
 import { useEffect, useRef, useState } from "react";
 import { Button, TextField } from "@radix-ui/themes";
+import { FolderSearch } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, messageFor } from "../api";
+import { FolderPicker } from "../components/FolderPicker";
 import { PageHeading, RequestState } from "../components";
 import { Pagination } from "../movieComponents";
 import { useResource } from "../useResource";
@@ -188,6 +190,7 @@ export function Organization() {
 }
 function Naming({ config, saved }: { config: Config; saved: () => void }) {
   const [libraries, setLibraries] = useState(config.libraries);
+  const [picking, setPicking] = useState<number | null>(null);
   const [pending, setPending] = useState(false),
     [error, setError] = useState("");
   function edit(index: number, field: keyof Library, value: string) {
@@ -249,13 +252,31 @@ function Naming({ config, saved }: { config: Config; saved: () => void }) {
             </label>
             <label>
               Folder under main directory
-              <TextField.Root
-                aria-label={`Collection folder ${index + 1}`}
-                value={library.folder}
-                maxLength={160}
-                onChange={(e) => edit(index, "folder", e.target.value)}
-              />
+              <div className="rs-row">
+                <TextField.Root
+                  aria-label={`Collection folder ${index + 1}`}
+                  value={library.folder}
+                  maxLength={160}
+                  onChange={(e) => edit(index, "folder", e.target.value)}
+                />
+                <Button
+                  variant="soft"
+                  aria-label={`Browse for collection folder ${index + 1}`}
+                  onClick={() => setPicking(index)}
+                >
+                  <FolderSearch size={16} aria-hidden="true" />
+                  Browse
+                </Button>
+              </div>
             </label>
+            <FolderPicker
+              open={picking === index}
+              onOpenChange={(open) => setPicking(open ? index : null)}
+              libraryKey={library.key}
+              title={`Choose the ${library.name} folder`}
+              initialDir={library.folder}
+              onPick={(path) => edit(index, "folder", path)}
+            />
             {!["movies", "tv", "anime"].includes(library.key) && (
               <label>
                 Content

@@ -79,6 +79,7 @@ export function LibrariesSettings({
   const [relocateError, setRelocateError] = useState("");
   const [reviewID, setReviewID] = useState("");
   const [dirty, setDirty] = useState(false);
+  const [pickingRelocate, setPickingRelocate] = useState(false);
 
   function change(next: LibraryEntry[]) {
     setLibraries(next);
@@ -255,11 +256,21 @@ export function LibrariesSettings({
           htmlFor="relocate-folder"
           help="A relative folder below the media root. It must not exist yet and must not overlap another library."
         >
-          <TextField.Root
-            id="relocate-folder"
-            value={relocateTo}
-            onChange={(e) => setRelocateTo(e.target.value)}
-          />
+          <div className="rs-row">
+            <TextField.Root
+              id="relocate-folder"
+              value={relocateTo}
+              onChange={(e) => setRelocateTo(e.target.value)}
+            />
+            <Button
+              variant="soft"
+              aria-label="Browse for the new folder"
+              onClick={() => setPickingRelocate(true)}
+            >
+              <FolderSearch size={16} aria-hidden="true" />
+              Browse
+            </Button>
+          </div>
         </FormGroup>
         <p className="adm-hint">
           {relocating
@@ -267,6 +278,15 @@ export function LibrariesSettings({
             : ""}
         </p>
         {relocateError && <Alert kind="danger">{relocateError}</Alert>}
+        <FolderPicker
+          open={pickingRelocate}
+          onOpenChange={setPickingRelocate}
+          libraryKey={relocating?.key ?? ""}
+          title="Choose the new library folder"
+          initialDir={relocateTo}
+          mustNotExist
+          onPick={setRelocateTo}
+        />
       </Modal>
     </>
   );
@@ -288,6 +308,7 @@ function LibraryCard({
   const folderID = useId();
   const roots = library.scan_roots ?? [];
   const [picking, setPicking] = useState<number | null>(null);
+  const [pickingFolder, setPickingFolder] = useState(false);
   return (
     <section className="adm-card" aria-label={library.name}>
       <header className="adm-card-head">
@@ -326,12 +347,30 @@ function LibraryCard({
         htmlFor={folderID}
         help="Relative to the media root. This is the only setting that decides where this library's files live."
       >
-        <TextField.Root
-          id={folderID}
-          value={library.folder}
-          onChange={(e) => onChange({ folder: e.target.value })}
-        />
+        <div className="rs-row">
+          <TextField.Root
+            id={folderID}
+            value={library.folder}
+            onChange={(e) => onChange({ folder: e.target.value })}
+          />
+          <Button
+            variant="soft"
+            aria-label={`Browse for the ${library.name} folder`}
+            onClick={() => setPickingFolder(true)}
+          >
+            <FolderSearch size={16} aria-hidden="true" />
+            Browse
+          </Button>
+        </div>
       </FormGroup>
+      <FolderPicker
+        open={pickingFolder}
+        onOpenChange={setPickingFolder}
+        libraryKey={library.key}
+        title={`Choose the ${library.name} folder`}
+        initialDir={library.folder}
+        onPick={(path) => onChange({ folder: path })}
+      />
       <p className="adm-hint">
         Full path:{" "}
         <code className="adm-path">{resolvedPath(root, library.folder)}</code>

@@ -3,6 +3,7 @@ import { Button, DropdownMenu, TextField } from "@radix-ui/themes";
 import { Download } from "lucide-react";
 import { Link } from "react-router-dom";
 import { Alert, Label, Modal, ProgressBar } from "./ui";
+import { FolderField } from "./components/FolderPicker";
 import {
   api,
   exportFileURL,
@@ -520,10 +521,11 @@ export function AlbumDownloadModal({
             </label>
             <label>
               Destination root{" "}
-              <TextField.Root
-                aria-label="Album destination root"
+              <FolderField
+                ariaLabel="Album destination root"
                 value={root}
-                onChange={(event) => setRoot(event.target.value)}
+                onChange={setRoot}
+                libraryKey="music"
                 disabled={Boolean(jobID)}
               />
             </label>

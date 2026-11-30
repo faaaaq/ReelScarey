@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Badge, Button } from "@radix-ui/themes";
-import { Plus, RefreshCw } from "lucide-react";
+import { Plus, RefreshCw, FolderSearch } from "lucide-react";
 import { Link } from "react-router-dom";
 import {
   AddCard,
@@ -17,6 +17,7 @@ import {
 } from "../ui";
 import { api, messageFor } from "../api";
 import { PageHeading, RequestState } from "../components";
+import { FolderPicker } from "../components/FolderPicker";
 import { useResource } from "../useResource";
 import "./Admin.css";
 
@@ -699,6 +700,7 @@ function ClientForm({
     [key, setKey] = useState(""),
     [remote, setRemote] = useState(client?.download_path ?? ""),
     [local, setLocal] = useState(client?.local_folder ?? ""),
+    [pickingLocal, setPickingLocal] = useState(false),
     [enabled, setEnabled] = useState(client?.enabled ?? false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
@@ -911,16 +913,35 @@ function ClientForm({
               <label htmlFor="download-client-local-folder">
                 ReelScarey subfolder
               </label>
-              <input
-                id="download-client-local-folder"
-                value={local}
-                placeholder="For example, server-a"
-                onChange={(e) => setLocal(e.target.value)}
-              />
+              <div className="rs-row">
+                <input
+                  id="download-client-local-folder"
+                  value={local}
+                  placeholder="For example, server-a"
+                  onChange={(e) => setLocal(e.target.value)}
+                />
+                <Button
+                  variant="soft"
+                  aria-label="Browse for the ReelScarey subfolder"
+                  onClick={() => setPickingLocal(true)}
+                >
+                  <FolderSearch size={16} aria-hidden="true" />
+                  Browse
+                </Button>
+              </div>
               <p className="rs-form-help">
                 Use a relative folder name. Blank uses the download mount
                 itself.
               </p>
+              <FolderPicker
+                open={pickingLocal}
+                onOpenChange={setPickingLocal}
+                libraryKey="music"
+                root="downloads"
+                title="Choose a folder in the downloads mount"
+                initialDir={local}
+                onPick={setLocal}
+              />
             </div>
           </details>
         </section>

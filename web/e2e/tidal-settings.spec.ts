@@ -110,9 +110,9 @@ test.describe.serial("TIDAL status and acquisition source UX", () => {
     await source.selectOption("");
     await expect(dialog.getByText(/Automatic tries TIDAL first/)).toBeVisible();
     await expect(dialog.getByLabel("Album download profile")).toBeVisible();
-    await expect(dialog.getByLabel("Album destination root")).toHaveValue(
-      "Music",
-    );
+    await expect(
+      dialog.getByRole("textbox", { name: "Album destination root" }),
+    ).toHaveValue("Music");
 
     const geometry = await dialog.evaluate((node) => {
       const rect = node.getBoundingClientRect();

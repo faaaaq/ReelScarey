@@ -13,14 +13,14 @@ import (
 func (s *Server) libraryRootsBrowse(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	for key := range query {
-		if key != "key" && key != "dir" {
-			fail(w, 400, "invalid_request", "Use only key and dir.")
+		if key != "key" && key != "dir" && key != "root" {
+			fail(w, 400, "invalid_request", "Use only key, root and dir.")
 			return
 		}
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
-	out, err := s.organization.BrowseFolders(ctx, query.Get("key"), query.Get("dir"))
+	out, err := s.organization.BrowseFolders(ctx, query.Get("key"), query.Get("root"), query.Get("dir"))
 	if err != nil {
 		s.organizationError(w, err)
 		return

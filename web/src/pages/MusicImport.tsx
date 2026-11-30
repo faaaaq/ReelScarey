@@ -19,6 +19,7 @@ import {
   ToolbarSection,
 } from "../ui";
 import { PageHeading, RequestState } from "../components";
+import { FolderPicker } from "../components/FolderPicker";
 import {
   ImportReviewFacts,
   ImportReviewSummary,
@@ -384,6 +385,10 @@ export function MusicImport() {
   );
   const [open, setOpen] = useState(false);
   const [roots, setRoots] = useState<string[]>([]);
+  const [extraRoots, setExtraRoots] = useState<
+    { path: string; available: boolean; default: boolean; message?: string }[]
+  >([]);
+  const [picking, setPicking] = useState(false);
   const [fullScan, setFullScan] = useState(false);
   const [selected, setSelected] = useState<number[]>([]);
   const [correction, setCorrection] = useState<{
@@ -1633,7 +1638,7 @@ export function MusicImport() {
         )}
         <form onSubmit={(e) => void startScan(e)} className="mus-scan-form">
           <fieldset className="mus-scan-roots">
-            {musicRoots.map((root) => (
+            {[...musicRoots, ...extraRoots].map((root) => (
               <label className="rs-check" key={root.path}>
                 <input
                   type="checkbox"
@@ -1657,6 +1662,34 @@ export function MusicImport() {
               </label>
             ))}
           </fieldset>
+          <Button
+            type="button"
+            variant="soft"
+            aria-label="Browse for another music folder"
+            disabled={pending}
+            onClick={() => setPicking(true)}
+          >
+            <FolderSearch size={16} aria-hidden="true" />
+            Browse for another folder
+          </Button>
+          <FolderPicker
+            open={picking}
+            onOpenChange={setPicking}
+            libraryKey="music"
+            title="Choose a music folder to scan"
+            initialDir=""
+            onPick={(path) => {
+              if (!path) return;
+              setExtraRoots((current) =>
+                current.some((root) => root.path === path)
+                  ? current
+                  : [...current, { path, available: true, default: false }],
+              );
+              setRoots((current) =>
+                current.includes(path) ? current : [...current, path],
+              );
+            }}
+          />
           <label className="rs-check mus-scan-full">
             <input
               type="checkbox"
