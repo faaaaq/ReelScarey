@@ -26,7 +26,7 @@ jobs:
     # machine. Push/schedule/dispatch jobs use the configured runner label;
     # the default stays the existing self-hosted Linux x64 runner.
     runs-on: ${{ (github.event_name == 'pull_request' && 'ubuntu-latest') || vars.REELSCAREY_RUNNER || 'reelscarey-ci' }}
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -68,10 +68,14 @@ jobs:
         # organization + metadata under -race measured 600s+ on the
         # self-hosted runner (runs 43513383237 and 43565762772 both hit the
         # former 10m test alarm mid-package with no failure and no race), so
-        # the first command gets a 30m bound; the job timeout rises to 45m to
-        # match. The tests themselves are unchanged.
+        # the first command got a 30m bound. That bound was then reached:
+        # organization alone took 1738s in run 46272087859 and exceeded 1800s
+        # in run 46328156756, where the goroutine dump showed one test running
+        # for 6s rather than a hang. The bound is now 60m, matching the
+        # full-race-suite precedent, and the job timeout rises to 90m to stay
+        # above it. The tests themselves are unchanged.
         run: |
-          go test -race ./internal/organization ./internal/metadata -count=1 -timeout=30m
+          go test -race ./internal/organization ./internal/metadata -count=1 -timeout=60m
           go test -race ./internal/database -run '^TestWALStaysBoundedUnderSustainedLoad$' -count=1 -timeout=10m
           go test -race ./internal/transfer -run 'TestLeaseExpiryRefusesTorrentWrites|TestLeaseExpiryRefusesMusicWrites|TestLeaseFencesStaleWorker|TestTVReservationsSkipAndDuplicateProtection|TestTVActiveReservationsAndCancelledResumeConflicts|TestQueueManualTorrentTargetsMovieAndDeduplicatesByHash|TestMusicSubmissionIsReservedBeforeClientAndSurvivesCancellation|TestMatchingQueueDoesNotWaitForDiskInspection|TestQBittorrentLoginsDoNotSerializeAcrossClients' -count=1 -timeout=10m
       - run: go vet ./...
