@@ -24,6 +24,8 @@ func TestFeedTimeAcceptsProviderDateLayouts(t *testing.T) {
 		// Unix timestamps from title/datetime attributes.
 		{"1764533760", "2025-11-30T20:16:00Z"},
 		{"1764533760000", "2025-11-30T20:16:00Z"},
+		// IPTorrents elapsedDate tooltip.
+		{"Tuesday, December 1, 2026 at 1:03am", "2026-12-01T01:03:00Z"},
 	} {
 		if got := feedTime(tc.raw); got != tc.want {
 			t.Fatalf("feedTime(%q) = %q, want %q", tc.raw, got, tc.want)
