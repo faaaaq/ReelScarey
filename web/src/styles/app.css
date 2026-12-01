@@ -1111,6 +1111,17 @@ details > summary {
   display: flex;
   align-items: center;
 }
+/* The row icon is a block element, so without a flex row it takes its own line
+   and the folder name wraps underneath it at the same left edge. */
+.rs-browse-row .rs-link-button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+.rs-browse-row .rs-link-button svg {
+  flex: none;
+}
 /* Folder picker breadcrumb trail in the library settings. */
 .rs-browse-crumbs {
   flex-wrap: wrap;
