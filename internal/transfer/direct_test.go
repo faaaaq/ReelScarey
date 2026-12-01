@@ -17,7 +17,7 @@ func trackerPage(kind, origin string) string {
 	if kind == "iptorrents" {
 		return `<a href="/lout.php">Log out</a><table id="torrents"><tr><th>Name</th><th>Size</th><th title="Sort by seeders">S</th><th title="Sort by leechers">L</th></tr><tr><td><a class="hv" href="/t/1">Test.Movie.2026.1080p</a><span class="free">Free</span><a href="` + origin + `/download.php/1/test.torrent">Download</a></td><td>1.5 GiB</td><td>12</td><td>3</td><td>2026-10-22 10:00:00</td></tr></table>`
 	}
-	return `<a href="logout.php">Log out</a><table id="sortabletable"><tr><td>Movie</td><td><a href="details.php?id=1">Test.Movie.2026.1080p</a><img alt="Free Torrent"><a href="` + origin + `/download.php?id=1">Download</a></td><td>1</td><td>today</td><td>1.5 GiB</td><td>2</td><td>12</td><td>3</td><td>2026-10-22 10:00:00</td></tr></table>`
+	return `<a href="logout.php">Log out</a><table id="sortabletable"><tr><td>Movie</td><td><a href="details.php?id=1">Test.Movie.2026.1080p</a><img alt="Free Torrent"><a href="` + origin + `/download.php?id=1">Download</a></td><td>1</td><td>recently</td><td>1.5 GiB</td><td>2</td><td>12</td><td>3</td><td>2026-10-22 10:00:00</td></tr></table>`
 }
 
 func TestDirectPrivateTrackerProtocols(t *testing.T) {
