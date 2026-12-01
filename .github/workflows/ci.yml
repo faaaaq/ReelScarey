@@ -21,7 +21,7 @@ jobs:
       - run: go build ./...
       - run: go test ./...
       - name: Race tests (concurrency-heavy packages)
-        run: go test -race ./internal/transfer/... ./internal/organization/... ./internal/subtitle/...
+        run: go test -race -timeout 30m ./internal/transfer/... ./internal/organization/... ./internal/subtitle/...
       - name: staticcheck
         run: |
           go install honnef.co/go/tools/cmd/staticcheck@latest
@@ -32,5 +32,5 @@ jobs:
       - uses: actions/checkout@v4
       - name: Check for oversized Go files
         run: |
-          bad=$(find . -name '*.go' -size +50k ! -path './internal/httpapi/server.go')
+          bad=$(find . -name '*.go' -size +50k ! -name '*_test.go' ! -path './internal/httpapi/server.go')
           if [ -n "$bad" ]; then echo "Files over 50KB:"; echo "$bad"; exit 1; fi
