@@ -84,11 +84,12 @@ export function FolderPicker({
   }, [open, libraryKey, root, dir]);
 
   const crumbs = dir ? dir.split("/") : [];
+  const name = newName.trim();
   // A listing that loaded proves the folder exists; a missing folder answers
   // with an error instead. Comparing entries would never match, because a
-  // listing holds the children of the selected folder, not its siblings.
-  const taken = mustNotExist && dir !== "" && !!listing && !error;
-  const name = newName.trim();
+  // listing holds the children of the selected folder, not its siblings. A
+  // typed name makes the target a new folder, so the warning no longer applies.
+  const taken = mustNotExist && dir !== "" && !!listing && !error && !name;
   const target = name ? (dir ? `${dir}/${name}` : name) : dir;
   const blocked = busy || !!error || taken || (mustNotExist && !name);
 
