@@ -41,6 +41,8 @@ import {
   pageParam,
   type Kind,
 } from "../ui";
+import { SkeletonPosterGrid, SkeletonTable } from "../ui";
+import { useToast } from "../ui";
 import { useResource } from "../useResource";
 import {
   firstLetter,
@@ -597,6 +599,13 @@ export function Library({ kind }: { kind: "movie" | "series" | "anime" }) {
           error={resource.error}
           code={resource.code}
           retry={reload}
+          skeleton={
+            view === "table" ? (
+              <SkeletonTable rows={10} columns={6} />
+            ) : (
+              <SkeletonPosterGrid />
+            )
+          }
         />
         {!resource.loading && resource.error && (
           <div>
@@ -1048,13 +1057,13 @@ function MonitorAllFutureEpisodes({
 }) {
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const toast = useToast();
   const label = category === "anime" ? "anime shows" : "TV shows";
+  const noun = category === "anime" ? "anime show" : "TV show";
   async function apply() {
     setBusy(true);
     setError("");
-    setMessage("");
     try {
       const out = await api<{ shows: number }>(
         "/library/monitor-all-episodes",
@@ -1063,9 +1072,13 @@ function MonitorAllFutureEpisodes({
           body: JSON.stringify({ category }),
         },
       );
-      setMessage(
-        `Monitoring turned on for ${out.shows} ${label}. Only regular episodes releasing today or later are monitored; past and undated regular episodes are off. Specials keep their current choices.`,
-      );
+      // The confirmation dialog closes on success, so the result goes to the
+      // toast host rather than an inline alert that would duplicate it.
+      toast.notify({
+        kind: "success",
+        title: `Monitoring on for ${out.shows} ${out.shows === 1 ? noun : label}`,
+        detail: "Only episodes releasing today or later.",
+      });
       onDone();
     } catch (e) {
       setError(messageFor(e));
@@ -1084,7 +1097,6 @@ function MonitorAllFutureEpisodes({
           choices. Use it once when setting up a library; individual choices can
           still be changed afterwards.
         </p>
-        {message && <Alert kind="success">{message}</Alert>}
         {error && <Alert kind="danger">{error}</Alert>}
       </div>
       <div>

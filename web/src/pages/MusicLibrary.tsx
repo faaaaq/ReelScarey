@@ -32,6 +32,7 @@ import {
   ToolbarButton,
   ToolbarSection,
 } from "../ui";
+import { SkeletonPosterGrid } from "../ui";
 import { Pagination } from "../movieComponents";
 import { RequestState, PageHeading } from "../components";
 import { groupID, groupedByLetter, sortLetters } from "../libraryGroups";
@@ -489,6 +490,7 @@ export function MusicLibrary() {
           error={activeResource.error}
           code={activeResource.code}
           retry={reload}
+          skeleton={<SkeletonPosterGrid />}
         />
         {ready &&
           (view === "albums" ? (

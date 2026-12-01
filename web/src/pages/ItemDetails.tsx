@@ -22,6 +22,7 @@ import {
   ToolbarSeparator,
   formatBytes,
 } from "../ui";
+import { SkeletonDetail } from "../ui";
 import { AnimeSettings } from "./AnimeSettings";
 import { AnimeOrder } from "./AnimeOrder";
 import { ItemOrganization } from "./Organization";
@@ -193,6 +194,7 @@ function MovieView({ id }: { id: number }) {
             loading={details.loading}
             error={details.loadError}
             retry={details.reload}
+            skeleton={<SkeletonDetail />}
           />
         </PageBody>
       ) : (

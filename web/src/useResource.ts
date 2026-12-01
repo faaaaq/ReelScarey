@@ -1,6 +1,43 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { APIError, api, messageFor } from "./api";
 
+/**
+ * Last successful response per path. Revisiting a page paints the previous
+ * content immediately and revalidates in the background, so navigation does
+ * not blank the content area on every click. Entries expire so a stale view
+ * never outlives a reasonable window, and the map is bounded so a long
+ * session cannot grow without limit.
+ */
+const CACHE_TTL_MS = 5 * 60 * 1000;
+const CACHE_MAX_ENTRIES = 120;
+const cache = new Map<string, { value: unknown; at: number }>();
+
+function readCache<T>(path: string): T | undefined {
+  const hit = cache.get(path);
+  if (!hit) return undefined;
+  if (Date.now() - hit.at > CACHE_TTL_MS) {
+    cache.delete(path);
+    return undefined;
+  }
+  return hit.value as T;
+}
+
+function writeCache(path: string, value: unknown) {
+  cache.delete(path);
+  cache.set(path, { value, at: Date.now() });
+  while (cache.size > CACHE_MAX_ENTRIES) {
+    const oldest = cache.keys().next().value;
+    if (oldest === undefined) break;
+    cache.delete(oldest);
+  }
+}
+
+/** Drops one path, or every path, from the response cache. */
+export function clearResourceCache(path?: string) {
+  if (path === undefined) cache.clear();
+  else cache.delete(path);
+}
+
 export function useResource<T>(
   path: string | null,
   options?: { retain?: boolean; timeoutMs?: number },
@@ -19,9 +56,11 @@ export function useResource<T>(
   const [loading, setLoading] = useState(true);
   const [attempt, setAttempt] = useState(0);
   const reload = useCallback(() => setAttempt((value) => value + 1), []);
+  const previousPath = useRef<string | null>(null);
 
   useEffect(() => {
     if (path === null) {
+      previousPath.current = null;
       setData(undefined);
       setError("");
       setCode("");
@@ -29,10 +68,21 @@ export function useResource<T>(
       return;
     }
     const controller = new AbortController();
-    setLoading(true);
+    // The cache exists to make navigation instant. An explicit reload of the
+    // same path is a user asking for fresh data, so it keeps the original
+    // loading cycle and components that clear their state on it still work.
+    const navigated = previousPath.current !== path;
+    previousPath.current = path;
+    const cached = navigated ? readCache<T>(path) : undefined;
+    // A cached response is shown at once and refreshed behind it; only a
+    // path with nothing cached falls back to the loading state.
+    setLoading(cached === undefined);
     setError("");
     setCode("");
-    setData((current) => (retainRef.current ? current : undefined));
+    setData((current) => {
+      if (cached !== undefined) return cached;
+      return retainRef.current ? current : undefined;
+    });
     api<T>(path, {
       // Matches api()'s default read timeout.
       signal: AbortSignal.any([
@@ -41,7 +91,10 @@ export function useResource<T>(
       ]),
     })
       .then((value) => {
-        if (!controller.signal.aborted) setData(value);
+        if (!controller.signal.aborted) {
+          writeCache(path, value);
+          setData(value);
+        }
       })
       .catch((error) => {
         if (!controller.signal.aborted) {

@@ -13,6 +13,7 @@ import {
   Inbox,
   LogOut,
   Menu,
+  PanelLeft,
   Plus,
   User,
   X,
@@ -36,7 +37,16 @@ import { childActive, navigation, pageTitle, type Place } from "./navigation";
 import { YouTubeReviewBadge } from "./pages/youtube/ReviewBadge";
 import { MediaWorkBanner } from "./components/MediaWorkBanner";
 import { MusicLayout } from "./components/MusicLayout";
-import { Alert, EmptyState, LoadingIndicator, PageBody } from "./ui";
+import {
+  Alert,
+  EmptyState,
+  LoadingIndicator,
+  PageBody,
+  ToastProvider,
+  useRecents,
+  useSidebarCollapsed,
+  type Recent,
+} from "./ui";
 
 const Dashboard = lazy(() =>
   import("./pages/Dashboard").then((m) => ({ default: m.Dashboard })),
@@ -264,16 +274,17 @@ function LimitedShell() {
   // particular, none of the administrator shell's polling components are
   // mounted for any limited account.
   const identity = session.user_account_id ?? session.account_id;
+  const framed = <ToastProvider>{shell}</ToastProvider>;
   return music ? (
     <MusicPlayerProvider
       key={identity}
       identity={identity}
       canManageSettings={false}
     >
-      {shell}
+      {framed}
     </MusicPlayerProvider>
   ) : (
-    shell
+    framed
   );
 }
 
@@ -483,13 +494,54 @@ function AccountMenu({ onError }: { onError: (message: string) => void }) {
   );
 }
 
-function Sidebar({ place, open }: { place: Place; open: boolean }) {
+function Sidebar({
+  place,
+  open,
+  collapsed,
+  recents,
+}: {
+  place: Place;
+  open: boolean;
+  collapsed: boolean;
+  recents: Recent[];
+}) {
+  // A recent that is already listed under the active section, or that is the
+  // page being viewed, would appear twice in the same rail.
+  const activeChildren = new Set(
+    navigation
+      .filter((item) => item.match(place))
+      .flatMap((item) => (item.children ?? []).map((c) => c.to.split("?")[0])),
+  );
+  const visibleRecents = recents.filter(
+    (entry) => entry.to !== place.pathname && !activeChildren.has(entry.to),
+  );
   return (
     <aside
-      className={`rs-sidebar ${open ? "is-open" : ""}`}
+      className={`rs-sidebar ${open ? "is-open" : ""} ${collapsed ? "is-collapsed" : ""}`}
       id="main-navigation"
     >
       <nav className="rs-nav" aria-label="Main navigation">
+        {visibleRecents.length > 0 && !collapsed && (
+          <div className="rs-nav-recents">
+            <span className="rs-nav-recents-title" id="rs-recents-title">
+              Recent
+            </span>
+            <div aria-labelledby="rs-recents-title">
+              {visibleRecents.map((entry) => (
+                <NavLink
+                  key={entry.to}
+                  to={entry.to}
+                  end
+                  className={({ isActive }) =>
+                    `rs-nav-child ${isActive ? "active" : ""}`
+                  }
+                >
+                  {entry.label}
+                </NavLink>
+              ))}
+            </div>
+          </div>
+        )}
         {navigation.map((item) => {
           const active = item.match(place);
           const Icon = item.icon;
@@ -501,6 +553,7 @@ function Sidebar({ place, open }: { place: Place; open: boolean }) {
               <Link
                 className="rs-nav-link"
                 to={item.to}
+                title={collapsed ? item.label : undefined}
                 aria-current={
                   active && place.pathname === item.to ? "page" : undefined
                 }
@@ -509,7 +562,7 @@ function Sidebar({ place, open }: { place: Place; open: boolean }) {
                 <span>{item.label}</span>
                 {item.to === "/youtube" && <YouTubeReviewBadge />}
               </Link>
-              {active && item.children && (
+              {active && item.children && !collapsed && (
                 <div className="rs-nav-children">
                   {item.children.map((child) => {
                     const current = childActive(child, place);
@@ -545,6 +598,8 @@ function AppShell() {
   const place = { pathname: location.pathname, search: location.search };
   const previousPath = useRef(location.pathname);
   const menuButton = useRef<HTMLButtonElement>(null);
+  const { collapsed, toggle: toggleCollapsed } = useSidebarCollapsed();
+  const recents = useRecents(location.pathname);
 
   useEffect(() => {
     setMenuOpen(false);
@@ -578,159 +633,192 @@ function AppShell() {
 
   return (
     <MusicPlayerProvider>
-      <div className="rs-app">
-        <a href="#main-content" className="skip-link">
-          Skip to content
-        </a>
-        <p className="sr-only" aria-live="polite">
-          {routeAnnouncement}
-        </p>
-        <header className="rs-header">
-          <div className="rs-header-logo">
-            <button
-              ref={menuButton}
-              type="button"
-              className="rs-header-button rs-menu-toggle"
-              aria-label={menuOpen ? "Close navigation" : "Open navigation"}
-              aria-expanded={menuOpen}
-              aria-controls="main-navigation"
-              onClick={() => setMenuOpen(!menuOpen)}
-            >
-              {menuOpen ? <X size={20} /> : <Menu size={20} />}
-            </button>
-            <Link to="/" className="rs-logo" aria-label="ReelScarey dashboard">
-              <span className="rs-logo-mark">
-                <img src="/favicon.svg" alt="" width="32" height="32" />
-              </span>
-              <span className="rs-logo-text">ReelScarey</span>
-            </Link>
-          </div>
-          <GlobalSearch />
-          <div className="rs-header-actions">
-            <Link className="rs-header-add" to="/search" aria-label="Add media">
-              <Plus size={17} aria-hidden="true" />
-              <span>Add media</span>
-            </Link>
-            <HistoryTray />
-            <ThemeToggle />
-            <AccountMenu onError={setAccountError} />
-          </div>
-        </header>
-        <Sidebar place={place} open={menuOpen} />
-        <button
-          type="button"
-          className={`rs-sidebar-backdrop ${menuOpen ? "is-open" : ""}`}
-          aria-hidden="true"
-          tabIndex={-1}
-          onClick={() => setMenuOpen(false)}
-        />
-        <main id="main-content" className="rs-main" tabIndex={-1}>
-          {accountError && (
-            <PageBody>
-              <Alert kind="danger">{accountError}</Alert>
-            </PageBody>
-          )}
-          <Suspense fallback={<LoadingIndicator />}>
-            <Routes>
-              <Route path="/login" element={<Navigate to="/" replace />} />
-              <Route path="/" element={<Dashboard />} />
-              <Route path="/youtube" element={<YouTube />} />
-              <Route path="/youtube/shows" element={<YouTubeShows />} />
-              <Route path="/youtube/downloads" element={<YouTubeDownloads />} />
-              <Route path="/youtube/library" element={<YouTubeLibrary />} />
-              <Route
-                path="/youtube/subscriptions"
-                element={<YouTubeSubscriptions />}
-              />
-              <Route
-                path="/movies"
-                element={<Library key="movie" kind="movie" />}
-              />
-              <Route
-                path="/series"
-                element={<Library key="series" kind="series" />}
-              />
-              <Route
-                path="/anime"
-                element={<Library key="anime" kind="anime" />}
-              />
-              <Route path="/settings" element={<Settings />} />
-              <Route path="/settings/:section" element={<Settings />} />
-              <Route path="/requests" element={<AdminRequests />} />
-              <Route path="/accounts" element={<Accounts />} />
-              <Route path="/organization" element={<Organization />} />
-              <Route path="/jobs/:id" element={<JobMonitor />} />
-              <Route path="/indexers" element={<Indexers />} />
-              <Route path="/announces" element={<Announces />} />
-              <Route path="/import" element={<ExistingLibrary />} />
-              <Route path="/wanted" element={<Planning key="wanted" />} />
-              <Route
-                path="/calendar"
-                element={<Planning key="calendar" calendar />}
-              />
-              <Route path="/movies/:id" element={<ItemDetails />} />
-              <Route path="/setup" element={<Setup />} />
-              <Route path="/system" element={<SystemChecks />} />
-              <Route path="/diagnostics" element={<Diagnostics />} />
-              <Route path="/backups" element={<Backups />} />
-              <Route path="/storage" element={<Storage />} />
-              <Route path="/storage/insights" element={<StorageInsights />} />
-              <Route path="/download-clients" element={<DownloadClients />} />
-              <Route path="/metadata-refresh" element={<MetadataRefresh />} />
-              <Route path="/notifications" element={<Notifications />} />
-              <Route path="/api-keys" element={<APIKeys />} />
-              <Route path="/media-servers" element={<MediaServers />} />
-              <Route path="/language-profiles" element={<LanguageProfiles />} />
-              <Route path="/series/:id" element={<Series />} />
-              <Route path="/music" element={<MusicLayout />}>
-                <Route index element={<Music />} />
-                <Route path="player" element={<MusicFullPlayer />} />
-                <Route path="artists/:id" element={<MusicArtist />} />
-                <Route path="albums/:id" element={<MusicAlbum />} />
-                <Route path="import" element={<MusicImport />} />
-                <Route path="server" element={<MusicServer />} />
-                <Route path="discover" element={<MusicDiscover />} />
-                <Route path="organize" element={<MusicOrganize />} />
-                <Route path="wanted" element={<MusicWanted />} />
-                <Route path="settings" element={<MusicSettings />} />
-              </Route>
-              <Route path="/search" element={<MovieSearch />} />
-              <Route path="/releases" element={<Releases />} />
-              <Route
-                path="/releases/blacklist"
-                element={<ReleaseBlacklist />}
-              />
-              <Route path="/duplicates" element={<Duplicates />} />
-              <Route path="/activity" element={<DownloadActivity />} />
-              <Route path="/torrents" element={<Torrents />} />
-              <Route path="/usenet" element={<Usenet />} />
-              <Route path="/watch-activity" element={<WatchActivity />} />
-              <Route path="/timeline" element={<Timeline />} />
-              <Route path="/automation" element={<Automation />} />
-              <Route path="/subtitles" element={<Subtitles />} />
-              <Route
-                path="*"
-                element={
-                  <PageBody>
-                    <EmptyState
-                      title="Page not found"
-                      actions={
-                        <Button asChild variant="soft">
-                          <Link to="/">Back to dashboard</Link>
-                        </Button>
-                      }
-                    >
-                      This address does not match a page in ReelScarey.
-                    </EmptyState>
-                  </PageBody>
+      <ToastProvider>
+        <div className={`rs-app ${collapsed ? "is-rail-collapsed" : ""}`}>
+          <a href="#main-content" className="skip-link">
+            Skip to content
+          </a>
+          <p className="sr-only" aria-live="polite">
+            {routeAnnouncement}
+          </p>
+          <header className="rs-header">
+            <div className="rs-header-logo">
+              <button
+                ref={menuButton}
+                type="button"
+                className="rs-header-button rs-menu-toggle"
+                aria-label={menuOpen ? "Close navigation" : "Open navigation"}
+                aria-expanded={menuOpen}
+                aria-controls="main-navigation"
+                onClick={() => setMenuOpen(!menuOpen)}
+              >
+                {menuOpen ? <X size={20} /> : <Menu size={20} />}
+              </button>
+              <Link
+                to="/"
+                className="rs-logo"
+                aria-label="ReelScarey dashboard"
+              >
+                <span className="rs-logo-mark">
+                  <img src="/favicon.svg" alt="" width={32} height={32} />
+                </span>
+                <span className="rs-logo-text">ReelScarey</span>
+              </Link>
+              <button
+                type="button"
+                className="rs-header-button rs-rail-toggle"
+                aria-label={
+                  collapsed ? "Expand navigation" : "Collapse navigation"
                 }
-              />
-            </Routes>
-          </Suspense>
-        </main>
-        <MediaWorkBanner />
-        <MusicPlayerBar />
-      </div>
+                aria-expanded={!collapsed}
+                aria-controls="main-navigation"
+                onClick={toggleCollapsed}
+              >
+                <PanelLeft size={18} aria-hidden="true" />
+              </button>
+            </div>
+            <GlobalSearch />
+            <div className="rs-header-actions">
+              <Link
+                className="rs-header-add"
+                to="/search"
+                aria-label="Add media"
+              >
+                <Plus size={17} aria-hidden="true" />
+                <span>Add media</span>
+              </Link>
+              <HistoryTray />
+              <ThemeToggle />
+              <AccountMenu onError={setAccountError} />
+            </div>
+          </header>
+          <Sidebar
+            place={place}
+            open={menuOpen}
+            collapsed={collapsed}
+            recents={recents}
+          />
+          <button
+            type="button"
+            className={`rs-sidebar-backdrop ${menuOpen ? "is-open" : ""}`}
+            aria-hidden="true"
+            tabIndex={-1}
+            onClick={() => setMenuOpen(false)}
+          />
+          <main id="main-content" className="rs-main" tabIndex={-1}>
+            {accountError && (
+              <PageBody>
+                <Alert kind="danger">{accountError}</Alert>
+              </PageBody>
+            )}
+            <Suspense fallback={<LoadingIndicator />}>
+              <Routes>
+                <Route path="/login" element={<Navigate to="/" replace />} />
+                <Route path="/" element={<Dashboard />} />
+                <Route path="/youtube" element={<YouTube />} />
+                <Route path="/youtube/shows" element={<YouTubeShows />} />
+                <Route
+                  path="/youtube/downloads"
+                  element={<YouTubeDownloads />}
+                />
+                <Route path="/youtube/library" element={<YouTubeLibrary />} />
+                <Route
+                  path="/youtube/subscriptions"
+                  element={<YouTubeSubscriptions />}
+                />
+                <Route
+                  path="/movies"
+                  element={<Library key="movie" kind="movie" />}
+                />
+                <Route
+                  path="/series"
+                  element={<Library key="series" kind="series" />}
+                />
+                <Route
+                  path="/anime"
+                  element={<Library key="anime" kind="anime" />}
+                />
+                <Route path="/settings" element={<Settings />} />
+                <Route path="/settings/:section" element={<Settings />} />
+                <Route path="/requests" element={<AdminRequests />} />
+                <Route path="/accounts" element={<Accounts />} />
+                <Route path="/organization" element={<Organization />} />
+                <Route path="/jobs/:id" element={<JobMonitor />} />
+                <Route path="/indexers" element={<Indexers />} />
+                <Route path="/announces" element={<Announces />} />
+                <Route path="/import" element={<ExistingLibrary />} />
+                <Route path="/wanted" element={<Planning key="wanted" />} />
+                <Route
+                  path="/calendar"
+                  element={<Planning key="calendar" calendar />}
+                />
+                <Route path="/movies/:id" element={<ItemDetails />} />
+                <Route path="/setup" element={<Setup />} />
+                <Route path="/system" element={<SystemChecks />} />
+                <Route path="/diagnostics" element={<Diagnostics />} />
+                <Route path="/backups" element={<Backups />} />
+                <Route path="/storage" element={<Storage />} />
+                <Route path="/storage/insights" element={<StorageInsights />} />
+                <Route path="/download-clients" element={<DownloadClients />} />
+                <Route path="/metadata-refresh" element={<MetadataRefresh />} />
+                <Route path="/notifications" element={<Notifications />} />
+                <Route path="/api-keys" element={<APIKeys />} />
+                <Route path="/media-servers" element={<MediaServers />} />
+                <Route
+                  path="/language-profiles"
+                  element={<LanguageProfiles />}
+                />
+                <Route path="/series/:id" element={<Series />} />
+                <Route path="/music" element={<MusicLayout />}>
+                  <Route index element={<Music />} />
+                  <Route path="player" element={<MusicFullPlayer />} />
+                  <Route path="artists/:id" element={<MusicArtist />} />
+                  <Route path="albums/:id" element={<MusicAlbum />} />
+                  <Route path="import" element={<MusicImport />} />
+                  <Route path="server" element={<MusicServer />} />
+                  <Route path="discover" element={<MusicDiscover />} />
+                  <Route path="organize" element={<MusicOrganize />} />
+                  <Route path="wanted" element={<MusicWanted />} />
+                  <Route path="settings" element={<MusicSettings />} />
+                </Route>
+                <Route path="/search" element={<MovieSearch />} />
+                <Route path="/releases" element={<Releases />} />
+                <Route
+                  path="/releases/blacklist"
+                  element={<ReleaseBlacklist />}
+                />
+                <Route path="/duplicates" element={<Duplicates />} />
+                <Route path="/activity" element={<DownloadActivity />} />
+                <Route path="/torrents" element={<Torrents />} />
+                <Route path="/usenet" element={<Usenet />} />
+                <Route path="/watch-activity" element={<WatchActivity />} />
+                <Route path="/timeline" element={<Timeline />} />
+                <Route path="/automation" element={<Automation />} />
+                <Route path="/subtitles" element={<Subtitles />} />
+                <Route
+                  path="*"
+                  element={
+                    <PageBody>
+                      <EmptyState
+                        title="Page not found"
+                        actions={
+                          <Button asChild variant="soft">
+                            <Link to="/">Back to dashboard</Link>
+                          </Button>
+                        }
+                      >
+                        This address does not match a page in ReelScarey.
+                      </EmptyState>
+                    </PageBody>
+                  }
+                />
+              </Routes>
+            </Suspense>
+          </main>
+          <MediaWorkBanner />
+          <MusicPlayerBar />
+        </div>
+      </ToastProvider>
     </MusicPlayerProvider>
   );
 }

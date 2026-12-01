@@ -46,6 +46,7 @@ export function FolderPicker({
   onPick: (path: string) => void;
 }) {
   const [dir, setDir] = useState(initialDir);
+  const [newName, setNewName] = useState("");
   const [listing, setListing] = useState<BrowseListing>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -54,6 +55,7 @@ export function FolderPicker({
   useEffect(() => {
     if (open) {
       setDir(initialDir);
+      setNewName("");
       setListing(undefined);
       setError("");
     }
@@ -82,9 +84,13 @@ export function FolderPicker({
   }, [open, libraryKey, root, dir]);
 
   const crumbs = dir ? dir.split("/") : [];
-  const taken =
-    mustNotExist &&
-    (listing?.entries ?? []).some((entry) => entry.path === dir);
+  // A listing that loaded proves the folder exists; a missing folder answers
+  // with an error instead. Comparing entries would never match, because a
+  // listing holds the children of the selected folder, not its siblings.
+  const taken = mustNotExist && dir !== "" && !!listing && !error;
+  const name = newName.trim();
+  const target = name ? (dir ? `${dir}/${name}` : name) : dir;
+  const blocked = busy || !!error || taken || (mustNotExist && !name);
 
   return (
     <Modal
@@ -100,10 +106,10 @@ export function FolderPicker({
           </Button>
           <Button
             onClick={() => {
-              onPick(dir);
+              onPick(target);
               onOpenChange(false);
             }}
-            disabled={busy || !!error || taken}
+            disabled={blocked}
           >
             <FolderOpen size={16} aria-hidden="true" />
             Use this folder
@@ -176,12 +182,22 @@ export function FolderPicker({
       <p className="adm-hint">
         Selected:{" "}
         <code className="adm-path">
-          {dir || `(${rootLabel.toLowerCase()})`}
+          {target || `(${rootLabel.toLowerCase()})`}
         </code>
       </p>
+      {mustNotExist && (
+        <div className="rs-row">
+          <TextField.Root
+            aria-label="New folder name"
+            placeholder="New folder name"
+            value={newName}
+            onChange={(event) => setNewName(event.target.value)}
+          />
+        </div>
+      )}
       {taken && (
         <Alert kind="warning">
-          That folder already exists. Pick a new folder name instead.
+          That folder already exists. Type a new folder name to create one.
         </Alert>
       )}
     </Modal>

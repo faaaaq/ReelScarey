@@ -43,6 +43,7 @@ import {
   type Kind,
 } from "../ui";
 import { releaseBytes as bytes } from "../ui";
+import { SkeletonTable } from "../ui";
 import { EpisodeMappingReview } from "./activity/EpisodeMappingReview";
 import { Pager } from "./activity/Pager";
 import { ToolbarMenu } from "./activity/ToolbarMenu";
@@ -253,7 +254,12 @@ export function Activity() {
           </Alert>
         )}
         {!data && (
-          <RequestState loading={loading} error={error} retry={reload} />
+          <RequestState
+            loading={loading}
+            error={error}
+            retry={reload}
+            skeleton={<SkeletonTable rows={8} columns={6} />}
+          />
         )}
         {data && error && (
           <Alert kind="warning">

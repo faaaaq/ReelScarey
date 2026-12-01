@@ -1,7 +1,7 @@
 {
   "name": "reelscarey-web",
   "private": true,
-  "version": "0.54.65",
+  "version": "0.54.66",
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
@@ -20,7 +20,6 @@
   },
   "devDependencies": {
     "@playwright/test": "1.65.1",
-    "@tailwindcss/vite": "4.3.3",
     "@testing-library/jest-dom": "7.0.1",
     "@testing-library/react": "16.3.3",
     "@testing-library/user-event": "14.6.8",
@@ -30,7 +29,6 @@
     "@vitejs/plugin-react": "6.1.2",
     "jsdom": "26.1.0",
     "prettier": "3.9.10",
-    "tailwindcss": "4.3.3",
     "typescript": "7.0.2",
     "vite": "8.3.5",
     "vitest": "5.0.5"

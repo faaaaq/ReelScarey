@@ -1,6 +1,6 @@
 /* Shared ReelScarey shell, typography, surfaces and controls. */
 
-@import "tailwindcss";
+/* ReelScarey design tokens and base styles. */
 
 :root,
 html[data-theme="dark"] {
@@ -65,12 +65,37 @@ html[data-theme="dark"] {
   --rs-warning-soft: rgba(255, 165, 0, 0.15);
   --rs-info-soft: rgba(93, 156, 236, 0.15);
 
+  /* Skeleton placeholders need their own pair: surface-2/3 sit too close to
+     the page background in the light theme to read as loading content. */
+  --rs-skeleton-base: #2b2c31;
+  --rs-skeleton-sheen: #3a3b41;
+
   --rs-header-height: 60px;
   --rs-sidebar-width: 210px;
   --rs-toolbar-height: 60px;
   --rs-radius: 9px;
   --rs-content-gutter: clamp(20px, 2.2vw, 36px);
   --rs-accent-ink: #271404;
+
+  /* Motion. Short and eased so state changes read as responsive rather than
+     animated; the reduced-motion rule below collapses all of it to zero. */
+  --rs-dur-fast: 120ms;
+  --rs-dur: 160ms;
+  --rs-dur-slow: 240ms;
+  --rs-ease: cubic-bezier(0.2, 0, 0.2, 1);
+
+  /* Type scale. Sizes were literals scattered across 25 stylesheets; these
+     are the values already in use, named so new work stops inventing more. */
+  --rs-text-2xs: 11px;
+  --rs-text-xs: 11.5px;
+  --rs-text-sm: 12.5px;
+  --rs-text-base: 13px;
+  --rs-text-md: 14px;
+  --rs-text-lg: 16px;
+  --rs-text-xl: 20px;
+  --rs-text-2xl: 26px;
+  --rs-leading-tight: 1.15;
+  --rs-leading: 1.5;
 }
 
 html[data-theme="light"] {
@@ -117,6 +142,8 @@ html[data-theme="light"] {
   --rs-danger: #d93c3c;
   --rs-warning: #d98a00;
   --rs-disabled: #9ca3af;
+  --rs-skeleton-base: #e3dcd4;
+  --rs-skeleton-sheen: #f1ece6;
   /* Status labels use dark ink on filled tokens (RS-0009); the light-theme
      disabled token is lighter, so it needs dark text instead of white. */
   --rs-label-disabled-ink: #1f2328;
@@ -546,6 +573,9 @@ details > summary {
   border-radius: var(--rs-radius);
   background: transparent;
   color: var(--rs-header-text);
+  transition:
+    color var(--rs-dur-fast) var(--rs-ease),
+    background var(--rs-dur-fast) var(--rs-ease);
 }
 .rs-account-button:hover,
 .rs-account-button[data-state="open"] {
@@ -578,6 +608,59 @@ details > summary {
   display: flex;
   flex-direction: column;
 }
+/* Recently visited destinations, pinned above the full navigation. */
+.rs-nav-recents {
+  display: flex;
+  flex-direction: column;
+  padding: 8px 0 6px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--rs-sidebar-border, rgba(255, 255, 255, 0.08));
+}
+.rs-nav-recents-title {
+  padding: 0 16px 4px 47px;
+  color: var(--rs-sidebar-text);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  opacity: 0.55;
+}
+/* Collapsed rail: icons only, with the label kept for screen readers and the
+   native tooltip. Children are hidden rather than squeezed. */
+.rs-sidebar.is-collapsed {
+  width: 64px;
+}
+.rs-sidebar.is-collapsed .rs-nav-link {
+  justify-content: center;
+  padding-inline: 0;
+}
+.rs-sidebar.is-collapsed .rs-nav-link > span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+.rs-sidebar.is-collapsed .rs-nav-item {
+  border-left-width: 0;
+}
+.rs-app.is-rail-collapsed .rs-main {
+  margin-left: 64px;
+}
+@media (max-width: 1023px) {
+  .rs-app.is-rail-collapsed .rs-main {
+    margin-left: 0;
+  }
+  /* The drawer replaces the rail on narrow screens, so the collapse control
+     has nothing to act on. */
+  .rs-rail-toggle {
+    display: none;
+  }
+}
 .rs-nav-item {
   border-radius: var(--rs-radius);
   border-left: 3px solid transparent;
@@ -596,6 +679,9 @@ details > summary {
   padding: 10px 12px;
   color: var(--rs-sidebar-text);
   font-size: 14px;
+  transition:
+    color var(--rs-dur-fast) var(--rs-ease),
+    background var(--rs-dur-fast) var(--rs-ease);
 }
 .rs-nav-link:hover {
   color: var(--rs-brand);
@@ -620,6 +706,9 @@ details > summary {
   color: var(--rs-sidebar-text);
   font-size: 13px;
   opacity: 0.85;
+  transition:
+    color var(--rs-dur-fast) var(--rs-ease),
+    opacity var(--rs-dur-fast) var(--rs-ease);
 }
 .rs-nav-child:hover {
   color: var(--rs-brand);
@@ -705,6 +794,7 @@ details > summary {
   display: flex;
   align-items: stretch;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
   min-height: var(--rs-toolbar-height);
   padding: 0 10px;
@@ -721,10 +811,64 @@ details > summary {
 .rs-toolbar-section {
   display: flex;
   align-items: stretch;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
+  min-width: 0;
 }
 .rs-toolbar-section.is-right {
   margin-left: auto;
+}
+/* Section trail. Sits in the toolbar's own row so it costs no extra band. */
+.rs-crumbs {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  padding-inline: 4px;
+}
+.rs-crumbs ol {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+}
+.rs-crumbs li {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  color: var(--rs-toolbar-text);
+  font-size: var(--rs-text-sm);
+  opacity: 0.85;
+}
+.rs-crumbs li:last-child {
+  opacity: 1;
+  font-weight: 600;
+}
+.rs-crumbs a {
+  color: inherit;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: color var(--rs-dur-fast) var(--rs-ease);
+}
+.rs-crumbs a:hover {
+  color: var(--rs-text-strong);
+  text-decoration: underline;
+}
+.rs-crumbs span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rs-crumbs svg {
+  flex: none;
+  opacity: 0.5;
+}
+@media (max-width: 1023px) {
+  .rs-crumbs {
+    display: none;
+  }
 }
 .rs-toolbar-button {
   display: inline-flex;
@@ -741,6 +885,9 @@ details > summary {
   font-weight: 550;
   line-height: 1.15;
   white-space: nowrap;
+  transition:
+    color var(--rs-dur-fast) var(--rs-ease),
+    background var(--rs-dur-fast) var(--rs-ease);
   text-align: center;
 }
 .rs-toolbar-button svg {
@@ -801,6 +948,43 @@ details > summary {
   .rs-toolbar-button svg {
     width: 16px;
     height: 16px;
+  }
+}
+/* Below the desktop breakpoint the icon-over-label buttons are wide, so the
+   row wraps onto a second line instead of clipping the last action. */
+@media (max-width: 1023px) {
+  .rs-toolbar {
+    padding-block: 4px;
+  }
+  .rs-toolbar-section {
+    flex: 1 1 auto;
+  }
+  .rs-toolbar-section.is-right {
+    margin-left: 0;
+  }
+  .rs-toolbar-separator {
+    margin-block: 8px;
+  }
+}
+/* On a phone the labels are what make ten actions span three rows of chrome.
+   The label stays in the accessibility tree (clipped, not display:none) so the
+   button keeps its accessible name and tooltip. */
+@media (max-width: 560px) {
+  .rs-toolbar-button {
+    min-width: 0;
+    flex: 1 1 0;
+    padding: 7px 4px;
+  }
+  .rs-toolbar-button > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
   }
 }
 .rs-spin {
@@ -1462,6 +1646,213 @@ html[data-theme="light"] .rs-label.is-disabled {
   color: var(--rs-muted);
 }
 
+/* Skeletons --------------------------------------------------------------- */
+
+.rs-skeleton {
+  display: block;
+  min-width: 0;
+  border-radius: 4px;
+  background: linear-gradient(
+    90deg,
+    var(--rs-skeleton-base) 25%,
+    var(--rs-skeleton-sheen) 37%,
+    var(--rs-skeleton-base) 63%
+  );
+  background-size: 400% 100%;
+  animation: rs-skeleton-sweep 1.4s ease-in-out infinite;
+}
+@keyframes rs-skeleton-sweep {
+  from {
+    background-position: 100% 50%;
+  }
+  to {
+    background-position: 0 50%;
+  }
+}
+.rs-skeleton-text {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+.rs-skeleton-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(162px, 1fr));
+  gap: 16px;
+}
+.rs-skeleton-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.rs-skeleton-poster {
+  aspect-ratio: 2 / 3;
+  width: 100%;
+  border-radius: var(--rs-radius);
+}
+.rs-skeleton-table {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--rs-border);
+  border-radius: var(--rs-radius);
+  overflow: hidden;
+}
+.rs-skeleton-table-row {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 16px;
+  align-items: center;
+  padding: 11px 14px;
+  border-top: 1px solid var(--rs-border);
+}
+.rs-skeleton-table-row.is-head {
+  border-top: 0;
+  background: var(--rs-surface-2);
+  padding-block: 9px;
+}
+.rs-skeleton-detail {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+.rs-skeleton-detail-art {
+  aspect-ratio: 2 / 3;
+  width: 100%;
+  border-radius: var(--rs-radius);
+}
+.rs-skeleton-detail-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.rs-skeleton-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+@media (max-width: 720px) {
+  .rs-skeleton-detail {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rs-skeleton-detail-art {
+    max-width: 180px;
+  }
+}
+
+/* Toasts ------------------------------------------------------------------ */
+
+.rs-toasts {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(360px, calc(100vw - 36px));
+  pointer-events: none;
+}
+.rs-toast {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 12px;
+  border: 1px solid var(--rs-border);
+  border-left: 3px solid var(--rs-muted);
+  border-radius: var(--rs-radius);
+  background: var(--rs-surface);
+  background-image: var(--rs-material);
+  box-shadow: var(--rs-elevation);
+  color: var(--rs-text);
+  pointer-events: auto;
+  animation: rs-toast-in var(--rs-dur) var(--rs-ease);
+}
+@keyframes rs-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.rs-toast.is-success {
+  border-left-color: var(--rs-success);
+}
+.rs-toast.is-danger {
+  border-left-color: var(--rs-danger);
+}
+.rs-toast.is-warning {
+  border-left-color: var(--rs-warning);
+}
+.rs-toast.is-info {
+  border-left-color: var(--rs-info);
+}
+.rs-toast-icon {
+  flex: none;
+  margin-top: 1px;
+}
+.rs-toast.is-success .rs-toast-icon {
+  color: var(--rs-success);
+}
+.rs-toast.is-danger .rs-toast-icon {
+  color: var(--rs-danger);
+}
+.rs-toast.is-warning .rs-toast-icon {
+  color: var(--rs-warning);
+}
+.rs-toast.is-info .rs-toast-icon {
+  color: var(--rs-info);
+}
+.rs-toast-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.rs-toast-title {
+  color: var(--rs-text-strong);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.rs-toast-detail {
+  color: var(--rs-muted);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.rs-toast-close {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--rs-muted);
+  transition: background var(--rs-dur-fast) var(--rs-ease);
+}
+.rs-toast-close:hover {
+  background: var(--rs-hover);
+  color: var(--rs-text-strong);
+}
+@media (max-width: 720px) {
+  .rs-toasts {
+    right: 10px;
+    left: 10px;
+    bottom: 10px;
+    width: auto;
+  }
+}
+
 /* Modal ------------------------------------------------------------------- */
 
 .radix-themes .rs-modal {
@@ -1847,6 +2238,9 @@ html[data-theme="light"] .rs-label.is-disabled {
     inset 0 1px #ffd5a8,
     0 2px 5px #0004;
   font-weight: 650;
+  transition:
+    filter var(--rs-dur-fast) var(--rs-ease),
+    transform var(--rs-dur-fast) var(--rs-ease);
 }
 .rs-header-add:hover {
   color: #271404;

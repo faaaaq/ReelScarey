@@ -37,6 +37,7 @@ import {
   formatBytes,
   type Kind,
 } from "../ui";
+import { SkeletonTable } from "../ui";
 import { useResource } from "../useResource";
 import type { PlanningData, PlanningEntry } from "./Planning";
 import "./Dashboard.css";
@@ -334,7 +335,12 @@ export function Dashboard() {
             </ToolbarSection>
           </PageToolbar>
         </PageHeading>
-        <RequestState loading={loading} error={error} retry={reload} />
+        <RequestState
+          loading={loading}
+          error={error}
+          retry={reload}
+          skeleton={<SkeletonTable rows={6} columns={4} />}
+        />
         {!loading && !error && dashboard.data && system.data && (
           <>
             {featured && <CatalogFeature item={featured} />}

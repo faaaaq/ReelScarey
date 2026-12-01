@@ -328,3 +328,23 @@ export function pageTitle(pathname: string) {
   if (/^\/music\/albums\/[^/]+$/.test(pathname)) return "Music album";
   return "Page not found";
 }
+
+export type Crumb = { label: string; to?: string };
+
+/**
+ * Section trail for the toolbar: the owning navigation item, then the page.
+ * A top-level page yields a single crumb, so the caller can skip rendering.
+ */
+export function breadcrumbs(place: Place): Crumb[] {
+  const section = navigation.find((item) => item.match(place));
+  const title = pageTitle(place.pathname);
+  if (!section) return [{ label: title }];
+  if (section.to === place.pathname) return [{ label: section.label }];
+  const child = section.children?.find((entry) => childActive(entry, place));
+  const trail: Crumb[] = [{ label: section.label, to: section.to }];
+  // When the page *is* the child, its label would repeat the page title.
+  if (child && child.to.split("?")[0] !== place.pathname)
+    trail.push({ label: child.label });
+  trail.push({ label: title });
+  return trail;
+}

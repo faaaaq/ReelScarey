@@ -4,7 +4,9 @@ import {
   type ComponentType,
   type ReactNode,
 } from "react";
-import { Link } from "react-router-dom";
+import { Link, useInRouterContext, useLocation } from "react-router-dom";
+import { ChevronRight } from "lucide-react";
+import { breadcrumbs, type Crumb } from "../navigation";
 
 type IconType = ComponentType<{
   size?: number;
@@ -16,14 +18,62 @@ type IconType = ComponentType<{
 export function PageToolbar({
   children,
   label = "Page actions",
+  crumbs,
 }: {
   children: ReactNode;
   label?: string;
+  /** Section trail. Derived from the route unless a page overrides it. */
+  crumbs?: Crumb[];
 }) {
+  const inRouter = useInRouterContext();
   return (
     <div className="rs-toolbar" role="toolbar" aria-label={label}>
+      {crumbs ? <Crumbs trail={crumbs} /> : inRouter && <RouteCrumbs />}
       {children}
     </div>
+  );
+}
+
+/** Trail derived from the current route. Only mounted inside a Router. */
+function RouteCrumbs() {
+  const location = useLocation();
+  return (
+    <Crumbs
+      trail={breadcrumbs({
+        pathname: location.pathname,
+        search: location.search,
+      })}
+    />
+  );
+}
+
+function Crumbs({ trail }: { trail: Crumb[] }) {
+  if (trail.length < 2) return null;
+  return (
+    <nav className="rs-crumbs" aria-label="Breadcrumb">
+      <ol>
+        {trail.map((crumb, index) => {
+          const last = index === trail.length - 1;
+          return (
+            <li key={`${crumb.label}-${index}`}>
+              {crumb.to && !last ? (
+                // The trail repeats a destination the toolbar's own back
+                // button already offers, so the link name is qualified to
+                // keep the two distinguishable to assistive tech.
+                <Link to={crumb.to} aria-label={`${crumb.label} section`}>
+                  {crumb.label}
+                </Link>
+              ) : (
+                <span aria-current={last ? "page" : undefined}>
+                  {crumb.label}
+                </span>
+              )}
+              {!last && <ChevronRight size={13} aria-hidden="true" />}
+            </li>
+          );
+        })}
+      </ol>
+    </nav>
   );
 }
 

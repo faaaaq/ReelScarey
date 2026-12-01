@@ -33,6 +33,7 @@ export function RequestState({
   error,
   code,
   retry,
+  skeleton,
 }: {
   loading: boolean;
   error: string;
@@ -40,8 +41,12 @@ export function RequestState({
    * capability problems from outages instead of blaming the network. */
   code?: string;
   retry: () => void;
+  /** Placeholder shown while loading. Pages pass a shape that matches their
+   * content so the layout does not jump when data arrives. */
+  skeleton?: ReactNode;
 }) {
-  if (loading) return <LoadingIndicator label="Loading…" />;
+  if (loading)
+    return skeleton ? <>{skeleton}</> : <LoadingIndicator label="Loading…" />;
   if (error) {
     // A requester opening an administrator page is not an outage: retrying
     // cannot help, so the frame and the affordance change (RS-0036).
