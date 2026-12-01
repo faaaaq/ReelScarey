@@ -20,11 +20,9 @@ jobs:
       - run: go vet ./...
       - run: go build ./...
       - run: go test ./...
-      # The full subtitle suite under -race exceeds the runner budget; it still
-      # runs without the race detector in the go test step above. The nightly
-      # acceptance run covers the full -race suite.
-      - name: Race tests (concurrency-heavy packages)
-        run: go test -race -timeout 20m ./internal/transfer/... ./internal/organization/...
+      # The full -race suite (transfer, organization, subtitle, ...) exceeds the
+      # hosted-runner budget; it runs in the existing nightly/manual acceptance
+      # workflow. PR/push CI keeps the fast, deterministic gates below.
       - name: staticcheck
         run: |
           go install honnef.co/go/tools/cmd/staticcheck@latest
