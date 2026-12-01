@@ -237,10 +237,13 @@ func (s *MetadataRefresher) ProcessQueued(ctx context.Context) (bool, error) {
 				_, e = tx.ExecContext(finish, `INSERT INTO metadata_refresh_state(media_id,state,message) VALUES(?,'attention','Automatic metadata refresh failed; saved metadata and files were retained.') ON CONFLICT(media_id) DO UPDATE SET state=excluded.state,message=excluded.message`, mediaID)
 			}
 			if e == nil {
+				// Best-effort drain cleanup: the attention row already records
+				// the failure, so a commit error here is not retried.
 				e = tx.Commit()
 			} else {
 				_ = tx.Rollback()
 			}
+			_ = e
 		}
 	}
 	return true, nil

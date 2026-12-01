@@ -180,7 +180,7 @@ func Browse(ctx context.Context, cfg config.Config, id, relative string, page in
 		if (a.Kind == "directory") != (b.Kind == "directory") {
 			return a.Kind == "directory"
 		}
-		if strings.ToLower(a.Name) != strings.ToLower(b.Name) {
+		if !strings.EqualFold(a.Name, b.Name) {
 			return strings.ToLower(a.Name) < strings.ToLower(b.Name)
 		}
 		return a.Name < b.Name

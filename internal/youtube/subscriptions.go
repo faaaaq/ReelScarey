@@ -108,9 +108,9 @@ func (s *Store) SaveSubscription(ctx context.Context, in SubscriptionUpdate) (Su
 		}
 		_, e = tx.ExecContext(ctx, `INSERT INTO youtube_subscriptions(id,source_url,title,collection_id,interval_hours,subtitles_json,target_snapshot,created_at) VALUES(?,?,?,?,?,?,?,?)`, in.ID, source.URL, in.Title, in.CollectionID, in.Interval, string(options), snap, time.Now().Unix())
 	} else {
-		old, e := scanSubscription(tx.QueryRowContext(ctx, `SELECT `+subscriptionColumns+` FROM youtube_subscriptions WHERE id=?`, in.ID))
-		if e != nil {
-			return Subscription{}, e
+		old, scanErr := scanSubscription(tx.QueryRowContext(ctx, `SELECT `+subscriptionColumns+` FROM youtube_subscriptions WHERE id=?`, in.ID))
+		if scanErr != nil {
+			return Subscription{}, scanErr
 		}
 		if old.Revision != in.Revision || old.URL != source.URL || old.CollectionID != in.CollectionID {
 			return Subscription{}, ErrChanged
@@ -124,13 +124,13 @@ func (s *Store) SaveSubscription(ctx context.Context, in SubscriptionUpdate) (Su
 			}
 		}
 		r, err := tx.ExecContext(ctx, `UPDATE youtube_subscriptions SET title=?,enabled=?,mode=?,interval_hours=?,subtitles_json=?,target_snapshot=?,revision=revision+1,next_run=0,requested=0,lease_owner='',lease_until=0,state=CASE WHEN ? THEN 'scheduled' ELSE 'paused' END,message='Subscription settings saved.' WHERE id=? AND revision=?`, in.Title, in.Enabled, in.Mode, in.Interval, string(options), snap, in.Enabled, in.ID, in.Revision)
-		e = err
-		if e == nil {
+		if err == nil {
 			n, _ := r.RowsAffected()
 			if n != 1 {
-				e = ErrChanged
+				err = ErrChanged
 			}
 		}
+		e = err
 	}
 	if e != nil {
 		return Subscription{}, e

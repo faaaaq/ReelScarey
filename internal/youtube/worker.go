@@ -187,8 +187,6 @@ func (w *Worker) ProcessOne(ctx context.Context) (bool, error) {
 		_, _ = db.ExecContext(work, `UPDATE youtube_jobs SET progress=0,total_bytes=0,downloaded_bytes=?,speed_bps=?,eta_seconds=?,updated_at=unixepoch() WHERE id=? AND state='downloading' AND lease_owner=?`, downloaded, speed, eta, jobID, owner)
 	}
 	var name string
-	subtitleResults := []SubtitleFile{}
-	missing := []string{}
 	downloader, ok := w.Downloader.(subtitleDownloader)
 	if !ok {
 		return fail(ErrDownload)
@@ -198,8 +196,8 @@ func (w *Worker) ProcessOne(ctx context.Context) (bool, error) {
 		return fail(e)
 	}
 	name = result.Video
-	subtitleResults = result.Subtitles
-	missing = result.MissingLanguages
+	subtitleResults := result.Subtitles
+	missing := result.MissingLanguages
 	if e != nil {
 		return fail(e)
 	}

@@ -228,10 +228,6 @@ func (c *Cardigann) Search(ctx context.Context, config IndexerConfig, query stri
 		seedersText, _ := cardigannValue(node, def.Search.Fields["seeders"], config)
 		leechersText, _ := cardigannValue(node, def.Search.Fields["leechers"], config)
 		dateText, _ := cardigannValue(node, def.Search.Fields["date"], config)
-		category, _ := cardigannValue(node, def.Search.Fields["category"], config)
-		if category == "" {
-			category = config.Category
-		}
 		download := strings.TrimSpace(stdhtml.UnescapeString(rawDownload))
 		candidate := Candidate{
 			Release: Release{

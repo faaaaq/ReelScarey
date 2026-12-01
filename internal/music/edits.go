@@ -225,7 +225,6 @@ func (s *Service) loadEditFilesWith(ctx context.Context, fileIDs []int64, overri
 		if discTotal.Int64 > 1 {
 			prefix = fmt.Sprintf("%d-%02d", discN, number.Int64)
 		}
-		destination := path.Join(root, safeName(artistName), safeName(albumTitle), prefix+" "+safeName(trackTitle.String)+ext)
 		tags := EditTags{
 			Artist:      artistName,
 			AlbumArtist: albumArtist,
@@ -255,7 +254,7 @@ func (s *Service) loadEditFilesWith(ctx context.Context, fileIDs []int64, overri
 		}
 		// Recompute the destination from the (possibly corrected) tags so a
 		// renamed album or artist also moves the file to the matching folder.
-		destination = path.Join(root, safeName(tags.Artist), safeName(tags.Album), prefix+" "+safeName(tags.Title)+ext)
+		destination := path.Join(root, safeName(tags.Artist), safeName(tags.Album), prefix+" "+safeName(tags.Title)+ext)
 		retag := needsRetag(tagJSON, tags)
 		move := destination != relative
 		action := ""

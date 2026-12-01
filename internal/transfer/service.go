@@ -599,7 +599,9 @@ func (s *Service) queueVersion(ctx context.Context, releaseID string, guard Queu
 			return Job{}, false, problem("invalid_release", "The release protocol does not match its indexer. Search again.")
 		}
 		v.Protocol = protocol
-		client, e = s.downloadConfig(ctx, protocol)
+		// Validate the download client configuration under the lock; the
+		// concrete client is re-read below after the lock is released.
+		_, e = s.downloadConfig(ctx, protocol)
 		if e != nil {
 			s.configMu.Unlock()
 			return Job{}, false, e
