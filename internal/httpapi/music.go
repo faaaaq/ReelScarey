@@ -12,6 +12,14 @@ import (
 	"github.com/faaaaq/ReelScarey/internal/organization"
 )
 
+func (s *Server) musicAvailable(w http.ResponseWriter) bool {
+	if s.music == nil {
+		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+		return false
+	}
+	return true
+}
+
 func (s *Server) musicError(w http.ResponseWriter, err error) {
 	var media *organization.Error
 	if errors.As(err, &media) {
@@ -169,8 +177,7 @@ func (b musicServerUserBody) input() music.MusicServerUserInput {
 // recordings credited to that artist instead of guessing an album name.
 
 func (s *Server) musicAlbumImport(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	id, ok := musicID(w, r)

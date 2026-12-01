@@ -9,8 +9,7 @@ import (
 )
 
 func (s *Server) musicScans(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	switch r.Method {
@@ -81,8 +80,7 @@ func (s *Server) musicScans(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) musicScan(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	id, ok := musicID(w, r)
@@ -103,8 +101,7 @@ func (s *Server) musicScan(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) musicScanRegister(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	id, ok := musicID(w, r)
@@ -131,8 +128,7 @@ func (s *Server) musicScanRegister(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) musicScanAlbumLookup(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	if _, ok := musicID(w, r); !ok {
@@ -182,8 +178,7 @@ func (s *Server) musicScanAlbumLookup(w http.ResponseWriter, r *http.Request) {
 	send(w, 200, map[string]any{"items": items, "complete": complete})
 }
 func (s *Server) musicScanCorrections(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	id, ok := musicID(w, r)
@@ -209,8 +204,7 @@ func (s *Server) musicScanCorrections(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) musicScanDiscover(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	id, ok := musicID(w, r)
@@ -252,8 +246,7 @@ func (s *Server) musicScanDiscover(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) musicScanFingerprint(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	id, ok := musicID(w, r)
@@ -295,8 +288,7 @@ func (s *Server) musicScanFingerprint(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) musicScanMatchAll(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	id, ok := musicID(w, r)
@@ -322,8 +314,7 @@ func (s *Server) musicScanMatchAll(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) musicScanFinalize(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	id, ok := musicID(w, r)
@@ -349,8 +340,7 @@ func (s *Server) musicScanFinalize(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) musicAcoustID(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	switch r.Method {
@@ -400,8 +390,7 @@ func (s *Server) musicAcoustID(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) musicMusicBrainz(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	switch r.Method {
@@ -443,8 +432,7 @@ func (s *Server) musicMusicBrainz(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) musicScanCancel(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	id, ok := musicID(w, r)
@@ -463,8 +451,7 @@ func (s *Server) musicScanCancel(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) musicScanSkip(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	id, ok := musicID(w, r)

@@ -13,8 +13,7 @@ import (
 // canonical MusicBrainz details, the verified artist image and the covers of
 // the artist's catalog albums.
 func (s *Server) musicArtistRefresh(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	id, ok := musicID(w, r)
@@ -32,8 +31,7 @@ func (s *Server) musicArtistRefresh(w http.ResponseWriter, r *http.Request) {
 // musicAlbumRefresh re-resolves one album's cover art and, for a canonical
 // release group, its title and year.
 func (s *Server) musicAlbumRefresh(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	id, ok := musicID(w, r)
@@ -49,8 +47,7 @@ func (s *Server) musicAlbumRefresh(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) musicAlbumRestore(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	id, ok := musicID(w, r)
@@ -72,8 +69,7 @@ func (s *Server) musicAlbumRestore(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) musicArtistRestore(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	id, ok := musicID(w, r)
@@ -98,8 +94,7 @@ func (s *Server) musicArtistRestore(w http.ResponseWriter, r *http.Request) {
 // into the surviving artist's folder. It is the on-demand form of the startup
 // sweep, so an owner does not need a restart to clear duplicates.
 func (s *Server) musicArtistConsolidate(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	report, err := s.music.ConsolidateArtistAliases(r.Context())
@@ -113,8 +108,7 @@ func (s *Server) musicArtistConsolidate(w http.ResponseWriter, r *http.Request) 
 // musicLibraryMetadataRefresh runs one bounded batch of a library-wide
 // metadata refresh. The response carries the next cursor until Done.
 func (s *Server) musicLibraryMetadataRefresh(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	if r.Method != http.MethodPost {
@@ -150,8 +144,7 @@ func (s *Server) musicLibraryMetadataRefresh(w http.ResponseWriter, r *http.Requ
 }
 
 func (s *Server) musicArtistImage(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	id, ok := musicID(w, r)
@@ -171,8 +164,7 @@ func (s *Server) musicArtistImage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) musicAlbumCover(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	id, ok := musicID(w, r)
@@ -192,8 +184,7 @@ func (s *Server) musicAlbumCover(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) musicFiles(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	page, valid := pageNumber(r, 100000)
@@ -210,8 +201,7 @@ func (s *Server) musicFiles(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) musicImports(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	page, valid := pageNumber(r, 100000)
@@ -228,8 +218,7 @@ func (s *Server) musicImports(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) musicImport(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	id, ok := musicID(w, r)

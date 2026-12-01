@@ -7,8 +7,7 @@ import (
 
 // musicAliases lists, saves and deletes the owner-maintained artist aliases.
 func (s *Server) musicAliases(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	switch r.Method {
@@ -39,8 +38,7 @@ func (s *Server) musicAliases(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) musicAlias(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	if r.Method != http.MethodDelete {

@@ -8,8 +8,7 @@ import (
 )
 
 func (s *Server) musicAlbumAcquire(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	id, ok := musicID(w, r)
@@ -38,8 +37,7 @@ func (s *Server) musicAlbumAcquire(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) musicProviderAlbumAcquire(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	id, ok := musicID(w, r)
@@ -68,8 +66,7 @@ func (s *Server) musicProviderAlbumAcquire(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) musicAcquisitions(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	switch r.Method {
@@ -115,8 +112,7 @@ func (s *Server) musicAcquisitions(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) musicAcquisition(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	id, ok := musicID(w, r)
@@ -132,8 +128,7 @@ func (s *Server) musicAcquisition(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) musicAcquisitionAcknowledge(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	id, ok := musicID(w, r)
@@ -149,8 +144,7 @@ func (s *Server) musicAcquisitionAcknowledge(w http.ResponseWriter, r *http.Requ
 }
 
 func (s *Server) musicAcquisitionRetry(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	id, ok := musicID(w, r)
@@ -166,8 +160,7 @@ func (s *Server) musicAcquisitionRetry(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) musicAcquisitionTrackRetry(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	id, ok := musicID(w, r)
@@ -195,8 +188,7 @@ func (s *Server) musicAcquisitionTrackRetry(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *Server) musicLinkPreview(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	var body struct {
@@ -214,8 +206,7 @@ func (s *Server) musicLinkPreview(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) musicLinkAcquire(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	var body struct {

@@ -10,8 +10,7 @@ import (
 )
 
 func (s *Server) searchMusicArtists(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	query := strings.TrimSpace(r.URL.Query().Get("query"))
@@ -29,8 +28,7 @@ func (s *Server) searchMusicArtists(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) musicArtists(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	switch r.Method {
@@ -98,8 +96,7 @@ func (s *Server) musicArtists(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) musicArtist(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	id, ok := musicID(w, r)
@@ -118,8 +115,7 @@ func (s *Server) musicArtist(w http.ResponseWriter, r *http.Request) {
 // asks for a small limit, then reuses the same route to page through all of
 // them.
 func (s *Server) musicArtistTracks(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	id, ok := musicID(w, r)
@@ -149,8 +145,7 @@ func (s *Server) musicArtistTracks(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) musicAlbums(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	page, valid := pageNumber(r, 100000)
@@ -173,8 +168,7 @@ func (s *Server) musicAlbums(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) musicTracks(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	page, valid := pageNumber(r, 100000)
@@ -208,8 +202,7 @@ func queryLimit(r *http.Request, fallback, maximum int) int {
 }
 
 func (s *Server) musicArtistDiscography(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	id, ok := musicID(w, r)
@@ -226,8 +219,7 @@ func (s *Server) musicArtistDiscography(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) musicArtistTopTracks(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	id, ok := musicID(w, r)
@@ -252,8 +244,7 @@ func (s *Server) musicArtistTopTracks(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) musicCharts(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	limit := 20
@@ -274,8 +265,7 @@ func (s *Server) musicCharts(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) musicAlbum(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	id, ok := musicID(w, r)

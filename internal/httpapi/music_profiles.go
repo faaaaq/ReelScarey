@@ -11,8 +11,7 @@ import (
 // the builtin quality profiles followed by saved custom rows; POST creates a
 // custom profile. Builtin profiles are code and can never be created here.
 func (s *Server) musicProfiles(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	switch r.Method {
@@ -46,8 +45,7 @@ func (s *Server) musicProfiles(w http.ResponseWriter, r *http.Request) {
 // custom quality profiles. Both actions fail closed through the music service
 // when the ID is missing or names a builtin profile.
 func (s *Server) musicProfile(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	id, ok := musicID(w, r)
@@ -81,8 +79,7 @@ func (s *Server) musicProfile(w http.ResponseWriter, r *http.Request) {
 
 // musicConversions serves GET /api/v1/library/music/conversions?page=.
 func (s *Server) musicConversions(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	page, valid := pageNumber(r, 100000)
@@ -102,8 +99,7 @@ func (s *Server) musicConversions(w http.ResponseWriter, r *http.Request) {
 // {cancel|retry}. The action segment is allowlisted so an unknown verb is a
 // plain 404 rather than a forwarded mutation.
 func (s *Server) musicConversionAction(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	id, ok := musicID(w, r)
@@ -136,8 +132,7 @@ func (s *Server) musicConversionAction(w http.ResponseWriter, r *http.Request) {
 // The dry run never writes files or enqueues jobs; file_ids is optional so the
 // whole library can be previewed.
 func (s *Server) musicOptimizePreview(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	var body struct {
@@ -174,8 +169,7 @@ func (s *Server) musicOptimizePreview(w http.ResponseWriter, r *http.Request) {
 // the explicit administrator action behind the dry run: it enqueues bounded
 // library conversion jobs and never replaces files on its own.
 func (s *Server) musicOptimizeApply(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	var body struct {
@@ -212,8 +206,7 @@ func (s *Server) musicOptimizeApply(w http.ResponseWriter, r *http.Request) {
 // re-keyed to snake_case for the shared frontend contract; Clear removes cache
 // files only and never registered music content.
 func (s *Server) musicCache(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	switch r.Method {

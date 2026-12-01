@@ -14,8 +14,7 @@ import (
 // browser player can seek without downloading the whole track. The URL carries
 // only the catalog file ID; the stored relative path is never exposed.
 func (s *Server) musicFileStream(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	id, ok := musicID(w, r)
@@ -66,8 +65,7 @@ func (s *Server) musicFileStream(w http.ResponseWriter, r *http.Request) {
 // behind the same auth/CSRF middleware as every other music API; nothing in
 // this handler weakens that.
 func (s *Server) musicFileExport(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	id, ok := musicID(w, r)

@@ -5,8 +5,7 @@ import (
 )
 
 func (s *Server) musicMonitor(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	switch r.Method {
@@ -39,8 +38,7 @@ func (s *Server) musicMonitor(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) musicMonitorSources(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	switch r.Method {
@@ -71,8 +69,7 @@ func (s *Server) musicMonitorSources(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) musicMonitorSource(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	id, ok := musicID(w, r)
@@ -106,8 +103,7 @@ func (s *Server) musicMonitorSource(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) musicMonitorRun(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	settings, err := s.music.TriggerMonitor(r.Context())

@@ -9,8 +9,7 @@ import (
 )
 
 func (s *Server) musicLibraryEditor(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	switch r.Method {
@@ -55,8 +54,7 @@ func (s *Server) musicLibraryEditor(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) musicLibraryEditorArtwork(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	query := r.URL.Query()

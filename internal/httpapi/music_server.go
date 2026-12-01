@@ -8,8 +8,7 @@ import (
 )
 
 func (s *Server) musicServer(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	switch r.Method {
@@ -50,8 +49,7 @@ func (s *Server) musicServer(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) musicServerToken(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	switch r.Method {
@@ -98,8 +96,7 @@ type musicServerUserBody struct {
 // musicServerUsers lists named accounts. Identity creation belongs to central
 // Accounts; this legacy collection remains read-only.
 func (s *Server) musicServerUsers(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	switch r.Method {
@@ -125,8 +122,7 @@ func (s *Server) musicServerUsers(w http.ResponseWriter, r *http.Request) {
 // musicServerUser reads one account or edits its protocol roles. Identity
 // deletion and credential changes belong to central Accounts.
 func (s *Server) musicServerUser(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	id, ok := musicID(w, r)
@@ -170,8 +166,7 @@ func (s *Server) musicServerUser(w http.ResponseWriter, r *http.Request) {
 
 // musicServerUserPassword issues a new generated password for one account.
 func (s *Server) musicServerUserPassword(w http.ResponseWriter, r *http.Request) {
-	if s.music == nil {
-		fail(w, 503, "music_unavailable", "The music catalog is unavailable.")
+	if !s.musicAvailable(w) {
 		return
 	}
 	if r.Method != http.MethodPost {
