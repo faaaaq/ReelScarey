@@ -44,9 +44,7 @@ import {
   LoadingIndicator,
   PageBody,
   ToastProvider,
-  useRecents,
   useSidebarCollapsed,
-  type Recent,
 } from "./ui";
 
 const Dashboard = lazy(() =>
@@ -470,23 +468,11 @@ function Sidebar({
   place,
   open,
   collapsed,
-  recents,
 }: {
   place: Place;
   open: boolean;
   collapsed: boolean;
-  recents: Recent[];
 }) {
-  // A recent that is already listed under the active section, or that is the
-  // page being viewed, would appear twice in the same rail.
-  const activeChildren = new Set(
-    navigation
-      .filter((item) => item.match(place))
-      .flatMap((item) => (item.children ?? []).map((c) => c.to.split("?")[0])),
-  );
-  const visibleRecents = recents.filter(
-    (entry) => entry.to !== place.pathname && !activeChildren.has(entry.to),
-  );
   return (
     <aside
       className={`rs-sidebar ${open ? "is-open" : ""} ${collapsed ? "is-collapsed" : ""}`}
@@ -537,26 +523,6 @@ function Sidebar({
           );
         })}
       </nav>
-      {/* Its own landmark, and after the main nav in the DOM so the primary
-          navigation stays the first `navigation` role. CSS `order` still
-          renders it above the list. */}
-      {visibleRecents.length > 0 && !collapsed && (
-        <nav className="rs-nav-recents" aria-label="Recent">
-          <span className="rs-nav-recents-title">Recent</span>
-          {visibleRecents.map((entry) => (
-            <NavLink
-              key={entry.to}
-              to={entry.to}
-              end
-              className={({ isActive }) =>
-                `rs-nav-child ${isActive ? "active" : ""}`
-              }
-            >
-              {entry.label}
-            </NavLink>
-          ))}
-        </nav>
-      )}
     </aside>
   );
 }
@@ -570,8 +536,6 @@ function AppShell() {
   const previousPath = useRef(location.pathname);
   const menuButton = useRef<HTMLButtonElement>(null);
   const { collapsed, toggle: toggleCollapsed } = useSidebarCollapsed();
-  const recents = useRecents(location.pathname);
-
   useEffect(() => {
     setMenuOpen(false);
     const title = pageTitle(location.pathname);
@@ -654,12 +618,7 @@ function AppShell() {
               </>
             }
           />
-          <Sidebar
-            place={place}
-            open={menuOpen}
-            collapsed={collapsed}
-            recents={recents}
-          />
+          <Sidebar place={place} open={menuOpen} collapsed={collapsed} />
           <button
             type="button"
             className={`rs-sidebar-backdrop ${menuOpen ? "is-open" : ""}`}

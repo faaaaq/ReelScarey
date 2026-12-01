@@ -45,7 +45,7 @@ export function publishedTime(release: Release) {
 
 export function age(release: Release) {
   const time = publishedTime(release);
-  if (time === null) return "—";
+  if (time === null) return "\u2014";
   const minutes = Math.max(0, Math.round((Date.now() - time) / 60000));
   if (minutes < 60) return `${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
   const hours = Math.round(minutes / 60);
