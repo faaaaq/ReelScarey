@@ -531,6 +531,24 @@ func parseTrackerHTML(body []byte, base *url.URL, kind string, freeOnly bool) ([
 			if v.Published == "" {
 				v.Published = feedTime(text)
 			}
+			if v.Published == "" {
+				var extras []string
+				extras = append(extras, attr(cell, "title"))
+				for n := range cell.Descendants() {
+					if n.Type != html.ElementNode {
+						continue
+					}
+					extras = append(extras, attr(n, "title"), attr(n, "datetime"))
+				}
+				for _, extra := range extras {
+					if trimmed := strings.TrimSpace(extra); trimmed != "" {
+						if parsed := feedTime(trimmed); parsed != "" {
+							v.Published = parsed
+							break
+						}
+					}
+				}
+			}
 		}
 		if kind == "xspeeds" && seedCol < 0 && len(cells) >= 8 {
 			seedCol = 6

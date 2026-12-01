@@ -12,12 +12,24 @@ func TestFeedTimeAcceptsProviderDateLayouts(t *testing.T) {
 		{"2026-10-22T10:00:00.125Z", "2026-10-22T10:00:00Z"},
 		{"2026-10-22 10:00:00", "2026-10-22T10:00:00Z"},
 		{"2026-10-22", "2026-10-22T00:00:00Z"},
+		// Tracker table layouts, interpreted as UTC.
+		{"30-11-2026 20:36", "2026-11-30T20:36:00Z"},
+		{"30/11/2026 20:36:12", "2026-11-30T20:36:12Z"},
+		{"30.11.2026 20:36", "2026-11-30T20:36:00Z"},
+		{"11/30/2026 20:36", "2026-11-30T20:36:00Z"},
+		{"2026/11/30 20:36", "2026-11-30T20:36:00Z"},
+		{"30 Nov 2026 20:36", "2026-11-30T20:36:00Z"},
+		{"Nov 30, 2026 20:36", "2026-11-30T20:36:00Z"},
+		{"30-11-2026", "2026-11-30T00:00:00Z"},
+		// Unix timestamps from title/datetime attributes.
+		{"1764533760", "2025-11-30T20:16:00Z"},
+		{"1764533760000", "2025-11-30T20:16:00Z"},
 	} {
 		if got := feedTime(tc.raw); got != tc.want {
 			t.Fatalf("feedTime(%q) = %q, want %q", tc.raw, got, tc.want)
 		}
 	}
-	for _, raw := range []string{"", "not a date", "0001-01-01T00:00:00Z", "2026-02-30T10:00:00Z"} {
+	for _, raw := range []string{"", "not a date", "0001-01-01T00:00:00Z", "2026-02-30T10:00:00Z", "123", "99999999999999"} {
 		if got := feedTime(raw); got != "" {
 			t.Fatalf("feedTime(%q) fabricated %q", raw, got)
 		}

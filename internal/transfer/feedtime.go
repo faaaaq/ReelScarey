@@ -2,6 +2,7 @@ package transfer
 
 import (
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -21,6 +22,15 @@ func feedTime(raw string) string {
 	if i := strings.LastIndex(raw, " ("); i > 0 && strings.HasSuffix(raw, ")") {
 		raw = strings.TrimSpace(raw[:i])
 	}
+	// Some trackers embed a Unix timestamp in a title or datetime attribute.
+	if ts, err := strconv.ParseInt(raw, 10, 64); err == nil && ts > 1_000_000_000 {
+		switch len(raw) {
+		case 10:
+			return time.Unix(ts, 0).UTC().Format(time.RFC3339)
+		case 13:
+			return time.UnixMilli(ts).UTC().Format(time.RFC3339)
+		}
+	}
 	for _, layout := range []string{
 		time.RFC3339Nano,
 		time.RFC3339,
@@ -37,6 +47,31 @@ func feedTime(raw string) string {
 		"2006-01-02 15:04:05",
 		"2006-01-02T15:04:05",
 		time.DateOnly,
+		// Tracker table cells use day-first or month-first local layouts,
+		// with or without seconds. Interpreted as UTC because the cell text
+		// carries no zone.
+		"2006-01-02 15:04",
+		"02-01-2006 15:04:05",
+		"02-01-2006 15:04",
+		"02/01/2006 15:04:05",
+		"02/01/2006 15:04",
+		"02.01.2006 15:04",
+		"2006/01/02 15:04:05",
+		"2006/01/02 15:04",
+		"01-02-2006 15:04",
+		"01/02/2006 15:04",
+		"2 Jan 2006 15:04",
+		"02 Jan 2006 15:04",
+		"Jan 2, 2006 15:04",
+		"January 2, 2006 15:04",
+		"2 January 2006 15:04",
+		"02-01-2006",
+		"02/01/2006",
+		"02.01.2006",
+		"2006/01/02",
+		"Jan 2, 2006",
+		"January 2, 2006",
+		"2 January 2006",
 	} {
 		if parsed, err := time.Parse(layout, raw); err == nil && !parsed.IsZero() {
 			return parsed.UTC().Format(time.RFC3339)
