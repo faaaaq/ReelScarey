@@ -493,27 +493,6 @@ function Sidebar({
       id="main-navigation"
     >
       <nav className="rs-nav" aria-label="Main navigation">
-        {visibleRecents.length > 0 && !collapsed && (
-          <div className="rs-nav-recents">
-            <span className="rs-nav-recents-title" id="rs-recents-title">
-              Recent
-            </span>
-            <div aria-labelledby="rs-recents-title">
-              {visibleRecents.map((entry) => (
-                <NavLink
-                  key={entry.to}
-                  to={entry.to}
-                  end
-                  className={({ isActive }) =>
-                    `rs-nav-child ${isActive ? "active" : ""}`
-                  }
-                >
-                  {entry.label}
-                </NavLink>
-              ))}
-            </div>
-          </div>
-        )}
         {navigation.map((item) => {
           const active = item.match(place);
           const Icon = item.icon;
@@ -558,6 +537,26 @@ function Sidebar({
           );
         })}
       </nav>
+      {/* Its own landmark, and after the main nav in the DOM so the primary
+          navigation stays the first `navigation` role. CSS `order` still
+          renders it above the list. */}
+      {visibleRecents.length > 0 && !collapsed && (
+        <nav className="rs-nav-recents" aria-label="Recent">
+          <span className="rs-nav-recents-title">Recent</span>
+          {visibleRecents.map((entry) => (
+            <NavLink
+              key={entry.to}
+              to={entry.to}
+              end
+              className={({ isActive }) =>
+                `rs-nav-child ${isActive ? "active" : ""}`
+              }
+            >
+              {entry.label}
+            </NavLink>
+          ))}
+        </nav>
+      )}
     </aside>
   );
 }

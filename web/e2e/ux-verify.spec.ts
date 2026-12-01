@@ -238,15 +238,14 @@ test("sidebar collapses, persists, and lists recents", async ({ page }) => {
   const sidebar = page.locator("#main-navigation");
   const width = () =>
     sidebar.evaluate((node) => node.getBoundingClientRect().width);
-  // 210px content box plus 8px padding each side; there is no global
-  // box-sizing: border-box, so the rendered width is 226.
+  // 210px content box; the global border-box reset keeps padding inside it.
   const expanded = Math.round(await width());
-  expect(expanded).toBe(226);
+  expect(expanded).toBe(210);
 
   await page.getByRole("button", { name: "Collapse navigation" }).click();
   await page.waitForTimeout(250);
   const collapsedWidth = Math.round(await width());
-  expect(collapsedWidth).toBe(80);
+  expect(collapsedWidth).toBe(64);
   expect(collapsedWidth).toBeLessThan(expanded);
   await page.screenshot({ path: shot("sidebar-collapsed-1440") });
 
@@ -262,11 +261,11 @@ test("sidebar collapses, persists, and lists recents", async ({ page }) => {
   // Persisted across a reload.
   await page.reload();
   await page.waitForTimeout(600);
-  expect(Math.round(await width())).toBe(80);
+  expect(Math.round(await width())).toBe(64);
 
   await page.getByRole("button", { name: "Expand navigation" }).click();
   await page.waitForTimeout(250);
-  expect(Math.round(await width())).toBe(226);
+  expect(Math.round(await width())).toBe(210);
 
   // Recents: visit two destinations, then confirm they are listed.
   await page.goto(server.url("/series"));
@@ -336,4 +335,102 @@ test("limited shell renders the shared header", async ({ page }) => {
   });
   expect(inline).toBe(0);
   await page.screenshot({ path: shot("limited-shell-header-1440") });
+});
+
+test("no page scrolls horizontally on a phone", async ({ page }) => {
+  await login(page, server);
+  const routes = ["/", "/movies", "/series", "/music", "/activity", "/wanted"];
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    for (const route of routes) {
+      await page.goto(server.url(route));
+      await page.waitForTimeout(600);
+      const geometry = await page.evaluate(() => ({
+        viewport: window.innerWidth,
+        document: document.documentElement.scrollWidth,
+      }));
+      expect(
+        geometry.document,
+        `${route} at ${width}px overflows: document ${geometry.document} > viewport ${geometry.viewport}`,
+      ).toBeLessThanOrEqual(geometry.viewport);
+    }
+  }
+});
+
+test("movie actions menu does not overflow a narrow phone", async ({
+  page,
+}) => {
+  await login(page, server);
+  for (const width of [320, 390, 768]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(server.url("/movies/1"));
+    await page.getByRole("button", { name: "Actions", exact: true }).click();
+    await page.waitForTimeout(400);
+    const geometry = await page.evaluate(() => {
+      const button = Array.from(document.querySelectorAll("button")).find(
+        (node) => node.textContent?.includes("Delete movie"),
+      );
+      const box = button?.getBoundingClientRect();
+      // Name the widest offenders so a failure is actionable. Anything inside
+      // a scrolling table wrap is already clipped and cannot widen the page.
+      const wide = Array.from(document.querySelectorAll<HTMLElement>("*"))
+        .filter((node) => !node.closest(".rs-table-wrap"))
+        .map((node) => ({
+          tag: node.tagName.toLowerCase(),
+          cls: (node.className || "").toString().slice(0, 60),
+          right: Math.round(node.getBoundingClientRect().right),
+        }))
+        .filter((entry) => entry.right > window.innerWidth + 1)
+        .sort((a, b) => b.right - a.right)
+        .slice(0, 8);
+      const buttons = Array.from(
+        document.querySelectorAll<HTMLElement>(".rs-toolbar-button"),
+      ).map((node) => {
+        const style = getComputedStyle(node);
+        const parent = node.parentElement!;
+        const pstyle = getComputedStyle(parent);
+        return {
+          label: (node.textContent ?? "").trim().slice(0, 18),
+          w: Math.round(node.getBoundingClientRect().width),
+          right: Math.round(node.getBoundingClientRect().right),
+          flex: style.flex,
+          minW: style.minWidth,
+          parentCls: (parent.className || "").toString().slice(0, 30),
+          parentW: Math.round(parent.getBoundingClientRect().width),
+          parentFlex: pstyle.flex,
+          parentMinW: pstyle.minWidth,
+        };
+      });
+      // Walk up from the table so the first non-clipping ancestor is named.
+      const table = document.querySelector<HTMLElement>(".rs-table");
+      const chain: string[] = [];
+      for (
+        let node = table;
+        node && chain.length < 8;
+        node = node.parentElement
+      ) {
+        const style = getComputedStyle(node);
+        chain.push(
+          `${node.tagName.toLowerCase()}.${(node.className || "").toString().slice(0, 30)} w=${Math.round(node.getBoundingClientRect().width)} ox=${style.overflowX} mw=${style.maxWidth} disp=${style.display}`,
+        );
+      }
+      return {
+        viewport: window.innerWidth,
+        document: document.documentElement.scrollWidth,
+        deleteRight: box ? Math.round(box.right) : null,
+        fullyVisible: !!box && box.x >= 0 && box.right <= window.innerWidth,
+        wide,
+        chain,
+        buttons,
+      };
+    });
+    expect(
+      geometry.document,
+      `actions at ${width}px: document ${geometry.document} > viewport ${geometry.viewport}; widest ${JSON.stringify(geometry.wide)}; buttons ${JSON.stringify(geometry.buttons)}`,
+    ).toBeLessThanOrEqual(geometry.viewport);
+    expect(
+      geometry.fullyVisible,
+      `Delete movie at ${width}px ends at ${geometry.deleteRight}`,
+    ).toBe(true);
+  }
 });

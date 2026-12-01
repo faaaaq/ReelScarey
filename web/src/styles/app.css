@@ -2,6 +2,15 @@
 
 /* ReelScarey design tokens and base styles. */
 
+/* Padding and borders count inside a declared width. Without this, a
+   `width: 100%` control with horizontal padding renders wider than its
+   container and pushes the page into horizontal scroll on a phone. */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
 :root,
 html[data-theme="dark"] {
   color-scheme: dark;
@@ -591,6 +600,8 @@ details > summary {
   z-index: 20;
   width: var(--rs-sidebar-width);
   overflow-y: auto;
+  display: flex;
+  flex-direction: column;
   background: linear-gradient(
     115deg,
     #292a2d,
@@ -615,6 +626,9 @@ details > summary {
   padding: 8px 0 6px;
   margin-bottom: 4px;
   border-bottom: 1px solid var(--rs-sidebar-border, rgba(255, 255, 255, 0.08));
+  /* Rendered above the main list while staying after it in the DOM, so the
+     primary navigation remains the first `navigation` landmark. */
+  order: -1;
 }
 .rs-nav-recents-title {
   padding: 0 16px 4px 47px;
