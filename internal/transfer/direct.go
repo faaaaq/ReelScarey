@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/xml"
 	"io"
-	"log"
 	"math"
 	"net/http"
 	"net/url"
@@ -549,7 +548,6 @@ func parseTrackerHTML(body []byte, base *url.URL, kind string, freeOnly bool) ([
 						}
 					}
 				}
-				log.Printf("ipt cell text=%q extras=%v published=%q", text, extras, v.Published)
 			}
 		}
 		if kind == "xspeeds" && seedCol < 0 && len(cells) >= 8 {
