@@ -2,10 +2,20 @@ package automation
 
 import (
 	"context"
+	"fmt"
 	"testing"
+	"time"
 
 	"github.com/faaaaq/ReelScarey/internal/transfer"
 )
+
+// notAiredEpisodeSQL seeds a monitored episode that airs a week from now. The
+// date is computed rather than written down, so the fixture cannot turn into a
+// past air date as the calendar advances.
+func notAiredEpisodeSQL() string {
+	air := time.Now().UTC().AddDate(0, 0, 7).Format("2006-01-02")
+	return fmt.Sprintf(`DELETE FROM media_items;INSERT INTO media_items(id,kind,tmdb_id,title,year,monitored) VALUES(5,'series',5,'Show',2020,1);INSERT INTO series_details(media_id) VALUES(5);INSERT INTO seasons(id,series_id,tmdb_id,number,title,overview,air_date,episode_count,monitored,loaded_at) VALUES(1,5,10,1,'Season','','2020-01-01',1,1,'2020-01-01');INSERT INTO episodes(id,season_id,tmdb_id,number,title,overview,air_date,monitored) VALUES(1,1,11,1,'One','','%s',1)`, air)
+}
 
 // A feed entry for a monitored episode whose air date is in the future is
 // recorded once with the explicit not_aired outcome and is then marked seen,
@@ -15,7 +25,7 @@ import (
 func TestRSSRecordsNotAiredForFutureEpisode(t *testing.T) {
 	f := setup(t)
 	ctx := context.Background()
-	_, e := f.db.Exec(`DELETE FROM media_items;INSERT INTO media_items(id,kind,tmdb_id,title,year,monitored) VALUES(5,'series',5,'Show',2020,1);INSERT INTO series_details(media_id) VALUES(5);INSERT INTO seasons(id,series_id,tmdb_id,number,title,overview,air_date,episode_count,monitored,loaded_at) VALUES(1,5,10,1,'Season','','2020-01-01',1,1,'2020-01-01');INSERT INTO episodes(id,season_id,tmdb_id,number,title,overview,air_date,monitored) VALUES(1,1,11,1,'One','','2026-12-01',1)`)
+	_, e := f.db.Exec(notAiredEpisodeSQL())
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -52,7 +62,7 @@ func TestRSSRecordsNotAiredForFutureEpisode(t *testing.T) {
 func TestRSSRecordsRejectedInsteadOfNotAiredWhenProfileFails(t *testing.T) {
 	f := setup(t)
 	ctx := context.Background()
-	_, e := f.db.Exec(`DELETE FROM media_items;INSERT INTO media_items(id,kind,tmdb_id,title,year,monitored) VALUES(5,'series',5,'Show',2020,1);INSERT INTO series_details(media_id) VALUES(5);INSERT INTO seasons(id,series_id,tmdb_id,number,title,overview,air_date,episode_count,monitored,loaded_at) VALUES(1,5,10,1,'Season','','2020-01-01',1,1,'2020-01-01');INSERT INTO episodes(id,season_id,tmdb_id,number,title,overview,air_date,monitored) VALUES(1,1,11,1,'One','','2026-12-01',1)`)
+	_, e := f.db.Exec(notAiredEpisodeSQL())
 	if e != nil {
 		t.Fatal(e)
 	}
