@@ -27,6 +27,7 @@ import {
   useLocation,
 } from "react-router-dom";
 import { GlobalSearch } from "./components/GlobalSearch";
+import { AppHeader, ShellA11y } from "./components/AppHeader";
 import { PageLoadBoundary } from "./components/PageLoadBoundary";
 import { HistoryTray } from "./components/HistoryTray";
 import { ThemeToggle } from "./components/ThemeToggle";
@@ -349,73 +350,44 @@ function LimitedShellFrame({
 
   return (
     <div className="rs-app">
-      <a href="#main-content" className="skip-link">
-        Skip to content
-      </a>
-      <p className="sr-only" aria-live="polite">
-        {routeAnnouncement}
-      </p>
-      <header className="rs-header">
-        <div className="rs-header-logo" style={{ width: "auto" }}>
-          <Link to={home} className="rs-logo" aria-label="ReelScarey home">
-            <span className="rs-logo-mark">
-              <img src="/favicon.svg" alt="" width="32" height="32" />
-            </span>
-            <span className="rs-logo-text">ReelScarey</span>
-          </Link>
-        </div>
-        <nav
-          aria-label="Main navigation"
-          style={{
-            display: "flex",
-            flex: 1,
-            alignItems: "center",
-            gap: 4,
-            padding: "0 10px",
-          }}
-        >
-          {requests && (
-            <NavLink
-              to="/requests"
-              className={({ isActive }) =>
-                `rs-nav-link ${isActive ? "active" : ""}`
-              }
-              style={({ isActive }) => ({
-                color: isActive ? "var(--rs-brand)" : undefined,
-                fontWeight: isActive ? 650 : undefined,
-              })}
-            >
-              <Inbox aria-hidden="true" />
-              <span>Requests</span>
-            </NavLink>
-          )}
-          {music && (
-            <NavLink
-              to="/music/player"
-              className={({ isActive }) =>
-                `rs-nav-link ${isActive ? "active" : ""}`
-              }
-              style={({ isActive }) => ({
-                color: isActive ? "var(--rs-brand)" : undefined,
-                fontWeight: isActive ? 650 : undefined,
-              })}
-            >
-              <Disc3 aria-hidden="true" />
-              <span>Music player</span>
-            </NavLink>
-          )}
-        </nav>
-        <div className="rs-header-actions">
-          <ThemeToggle />
-          <AccountMenu onError={setAccountError} />
-        </div>
-      </header>
-      <main
-        id="main-content"
-        className="rs-main"
-        style={{ marginLeft: 0 }}
-        tabIndex={-1}
-      >
+      <ShellA11y announcement={routeAnnouncement} />
+      <AppHeader
+        home={home}
+        homeLabel="ReelScarey home"
+        center={
+          <nav className="rs-header-nav" aria-label="Main navigation">
+            {requests && (
+              <NavLink
+                to="/requests"
+                className={({ isActive }) =>
+                  `rs-nav-link ${isActive ? "active" : ""}`
+                }
+              >
+                <Inbox aria-hidden="true" />
+                <span>Requests</span>
+              </NavLink>
+            )}
+            {music && (
+              <NavLink
+                to="/music/player"
+                className={({ isActive }) =>
+                  `rs-nav-link ${isActive ? "active" : ""}`
+                }
+              >
+                <Disc3 aria-hidden="true" />
+                <span>Music player</span>
+              </NavLink>
+            )}
+          </nav>
+        }
+        actions={
+          <>
+            <ThemeToggle />
+            <AccountMenu onError={setAccountError} />
+          </>
+        }
+      />
+      <main id="main-content" className="rs-main is-full-width" tabIndex={-1}>
         {accountError && (
           <PageBody>
             <Alert kind="danger">{accountError}</Alert>
@@ -635,63 +607,54 @@ function AppShell() {
     <MusicPlayerProvider>
       <ToastProvider>
         <div className={`rs-app ${collapsed ? "is-rail-collapsed" : ""}`}>
-          <a href="#main-content" className="skip-link">
-            Skip to content
-          </a>
-          <p className="sr-only" aria-live="polite">
-            {routeAnnouncement}
-          </p>
-          <header className="rs-header">
-            <div className="rs-header-logo">
-              <button
-                ref={menuButton}
-                type="button"
-                className="rs-header-button rs-menu-toggle"
-                aria-label={menuOpen ? "Close navigation" : "Open navigation"}
-                aria-expanded={menuOpen}
-                aria-controls="main-navigation"
-                onClick={() => setMenuOpen(!menuOpen)}
-              >
-                {menuOpen ? <X size={20} /> : <Menu size={20} />}
-              </button>
-              <Link
-                to="/"
-                className="rs-logo"
-                aria-label="ReelScarey dashboard"
-              >
-                <span className="rs-logo-mark">
-                  <img src="/favicon.svg" alt="" width={32} height={32} />
-                </span>
-                <span className="rs-logo-text">ReelScarey</span>
-              </Link>
-              <button
-                type="button"
-                className="rs-header-button rs-rail-toggle"
-                aria-label={
-                  collapsed ? "Expand navigation" : "Collapse navigation"
-                }
-                aria-expanded={!collapsed}
-                aria-controls="main-navigation"
-                onClick={toggleCollapsed}
-              >
-                <PanelLeft size={18} aria-hidden="true" />
-              </button>
-            </div>
-            <GlobalSearch />
-            <div className="rs-header-actions">
-              <Link
-                className="rs-header-add"
-                to="/search"
-                aria-label="Add media"
-              >
-                <Plus size={17} aria-hidden="true" />
-                <span>Add media</span>
-              </Link>
-              <HistoryTray />
-              <ThemeToggle />
-              <AccountMenu onError={setAccountError} />
-            </div>
-          </header>
+          <ShellA11y announcement={routeAnnouncement} />
+          <AppHeader
+            home="/"
+            homeLabel="ReelScarey dashboard"
+            leading={
+              <>
+                <button
+                  ref={menuButton}
+                  type="button"
+                  className="rs-header-button rs-menu-toggle"
+                  aria-label={menuOpen ? "Close navigation" : "Open navigation"}
+                  aria-expanded={menuOpen}
+                  aria-controls="main-navigation"
+                  onClick={() => setMenuOpen(!menuOpen)}
+                >
+                  {menuOpen ? <X size={20} /> : <Menu size={20} />}
+                </button>
+                <button
+                  type="button"
+                  className="rs-header-button rs-rail-toggle"
+                  aria-label={
+                    collapsed ? "Expand navigation" : "Collapse navigation"
+                  }
+                  aria-expanded={!collapsed}
+                  aria-controls="main-navigation"
+                  onClick={toggleCollapsed}
+                >
+                  <PanelLeft size={18} aria-hidden="true" />
+                </button>
+              </>
+            }
+            center={<GlobalSearch />}
+            actions={
+              <>
+                <Link
+                  className="rs-header-add"
+                  to="/search"
+                  aria-label="Add media"
+                >
+                  <Plus size={17} aria-hidden="true" />
+                  <span>Add media</span>
+                </Link>
+                <HistoryTray />
+                <ThemeToggle />
+                <AccountMenu onError={setAccountError} />
+              </>
+            }
+          />
           <Sidebar
             place={place}
             open={menuOpen}

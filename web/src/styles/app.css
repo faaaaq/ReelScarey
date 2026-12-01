@@ -651,6 +651,31 @@ details > summary {
 .rs-app.is-rail-collapsed .rs-main {
   margin-left: 64px;
 }
+/* The limited shell has no rail, so its content spans the full width. */
+.rs-main.is-full-width {
+  margin-left: 0;
+}
+/* Short nav shown in the header for a limited account. */
+.rs-header-nav {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 4px;
+  padding: 0 10px;
+  min-width: 0;
+}
+.rs-header-nav .rs-nav-link {
+  color: var(--rs-header-text);
+  border-radius: var(--rs-radius);
+  padding: 8px 10px;
+}
+.rs-header-nav .rs-nav-link:hover {
+  background: var(--rs-hover);
+}
+.rs-header-nav .rs-nav-link.active {
+  color: var(--rs-brand);
+  font-weight: 650;
+}
 @media (max-width: 1023px) {
   .rs-app.is-rail-collapsed .rs-main {
     margin-left: 0;

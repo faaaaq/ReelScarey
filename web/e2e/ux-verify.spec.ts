@@ -303,3 +303,37 @@ test("breadcrumbs show the section trail in the toolbar", async ({ page }) => {
   const none = await page.locator(".rs-crumbs").count();
   expect(none).toBe(0);
 });
+
+test("limited shell renders the shared header", async ({ page }) => {
+  // A requester-only account gets the limited shell, which used to hand-roll
+  // its own header with inline styles.
+  const created = await server.api("/accounts", "POST", {
+    username: "e2erequester",
+    password: "e2e-only-password-456",
+    requests: true,
+  });
+  expect(created.status).toBe(201);
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(server.url("/"));
+  await page.getByLabel("Username").fill("e2erequester");
+  await page.getByLabel("Password").fill("e2e-only-password-456");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.waitForTimeout(1500);
+
+  // One header, built by the shared component, with the short nav slot.
+  expect(await page.locator("header.rs-header").count()).toBe(1);
+  expect(await page.locator(".rs-header-nav").count()).toBe(1);
+  expect(
+    await page.locator(".rs-header-nav .rs-nav-link").count(),
+  ).toBeGreaterThan(0);
+  // No inline layout styles survive on the header or main.
+  const inline = await page.evaluate(() => {
+    const nodes = Array.from(
+      document.querySelectorAll<HTMLElement>("header.rs-header, main.rs-main"),
+    );
+    return nodes.filter((node) => node.getAttribute("style")).length;
+  });
+  expect(inline).toBe(0);
+  await page.screenshot({ path: shot("limited-shell-header-1440") });
+});
