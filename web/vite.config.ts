@@ -27,6 +27,10 @@ export default defineConfig({
   },
   test: {
     environment: "jsdom",
+    // Reuse one jsdom per worker instead of creating a fresh environment for
+    // every test file; keeps per-file isolation while cutting environment
+    // setup overhead substantially.
+    pool: "vmThreads",
     setupFiles: "./src/test/setup.ts",
     restoreMocks: true,
     // The default 5s alarm is too tight for the queue and browsing suites,
