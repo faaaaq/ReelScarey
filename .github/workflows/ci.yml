@@ -1,7 +1,7 @@
 name: CI
 on:
   push:
-    branches: [main, master]
+    branches: [main, master, codex/foundation]
   pull_request:
 jobs:
   build:
@@ -11,6 +11,11 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      # The Go binary embeds web/dist, so build the frontend first.
+      - run: cd web && npm ci && npm run build
       - run: gofmt -l . | tee /tmp/unfmt.txt; test ! -s /tmp/unfmt.txt
       - run: go vet ./...
       - run: go build ./...
