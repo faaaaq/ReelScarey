@@ -79,8 +79,25 @@ export function WatchProviders({ id }: { id: number }) {
     );
   }
   if (!data) return null;
-  const { flatrate, rent, buy, free, link } = data.providers;
-  if (!flatrate.length && !rent.length && !buy.length && !free.length) {
+  const {
+    flatrate = [],
+    rent = [],
+    buy = [],
+    free = [],
+    link = "",
+  } = data.providers ?? {};
+  const offers = (value: WatchOffer[] | null | undefined) =>
+    Array.isArray(value) ? value : [];
+  const flatrateOffers = offers(flatrate);
+  const rentOffers = offers(rent);
+  const buyOffers = offers(buy);
+  const freeOffers = offers(free);
+  if (
+    !flatrateOffers.length &&
+    !rentOffers.length &&
+    !buyOffers.length &&
+    !freeOffers.length
+  ) {
     return null;
   }
   return (
@@ -89,10 +106,10 @@ export function WatchProviders({ id }: { id: number }) {
         Availability from TMDb for the United States. Provider catalogs and
         licensing can change; ReelScarey does not stream or verify playback.
       </p>
-      <Group title="Included with a subscription" offers={flatrate} />
-      <Group title="Free" offers={free} />
-      <Group title="Rent" offers={rent} />
-      <Group title="Buy" offers={buy} />
+      <Group title="Included with a subscription" offers={flatrateOffers} />
+      <Group title="Free" offers={freeOffers} />
+      <Group title="Rent" offers={rentOffers} />
+      <Group title="Buy" offers={buyOffers} />
       {safeProviderLink(link) ? (
         <ThemeLink
           href={safeProviderLink(link)}

@@ -70,7 +70,12 @@ func (c *Client) WatchProviders(ctx context.Context, token string, id int64, reg
 	}
 	entry, ok := body.Results[region]
 	if !ok {
-		return WatchProviders{}, nil
+		return WatchProviders{
+			Flatrate: []WatchOffer{},
+			Rent:     []WatchOffer{},
+			Buy:      []WatchOffer{},
+			Free:     []WatchOffer{},
+		}, nil
 	}
 	return WatchProviders{
 		Link:     safeProviderLink(entry.Link),
