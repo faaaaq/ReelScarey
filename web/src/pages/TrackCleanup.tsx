@@ -16,12 +16,24 @@ import {
 import { useLiveResource } from "../useLiveResource";
 import { useResource } from "../useResource";
 
+// Cleanup modes. "other_tracks" applies the subtitle rule and the audio rule
+// to one video, so a single review covers both kinds of unwanted track.
 const modes = [
+  ["other_tracks", "Subtitles and audio outside the configured languages"],
   ["all_subtitles", "All subtitles"],
   ["other_subtitles", "Subtitles outside configured languages"],
   ["other_non_forced", "Non-forced subtitles outside configured languages"],
   ["other_audio", "Audio outside the original and configured languages"],
 ] as const;
+
+const groups: { label: string; values: string[] }[] = [
+  { label: "Subtitles and audio", values: ["other_tracks"] },
+  {
+    label: "Subtitles",
+    values: ["all_subtitles", "other_subtitles", "other_non_forced"],
+  },
+  { label: "Audio", values: ["other_audio"] },
+];
 
 type CleanupPlan = {
   progress?: WorkProgress;
@@ -51,10 +63,11 @@ export function TrackCleanup({
   onDone?: () => void;
   kind?: "all" | "subtitles" | "audio";
 }) {
-  const available = modes.filter(
-    ([value]) =>
-      kind === "all" || (kind === "audio") === (value === "other_audio"),
-  );
+  const available = modes.filter(([value]) => {
+    if (kind === "all") return true;
+    if (kind === "audio") return value === "other_audio";
+    return value !== "other_audio" && value !== "other_tracks";
+  });
   const title =
     kind === "subtitles"
       ? "Subtitle tracks"
@@ -324,11 +337,23 @@ export function TrackCleanup({
                 value={mode}
                 onChange={(event) => setMode(event.target.value)}
               >
-                {available.map(([value, label]) => (
-                  <option value={value} key={value}>
-                    {label}
-                  </option>
-                ))}
+                {groups.map((group) => {
+                  const items = group.values
+                    .map((value) => available.find(([v]) => v === value))
+                    .filter((item): item is (typeof modes)[number] =>
+                      Boolean(item),
+                    );
+                  if (!items.length) return null;
+                  return (
+                    <optgroup label={group.label} key={group.label}>
+                      {items.map(([value, label]) => (
+                        <option value={value} key={value}>
+                          {label}
+                        </option>
+                      ))}
+                    </optgroup>
+                  );
+                })}
               </select>
             </label>
           </div>
@@ -340,10 +365,12 @@ export function TrackCleanup({
             are changed; others are reported as skipped.
           </p>
         )}
-        {mode === "other_audio" && (
+        {(mode === "other_audio" || mode === "other_tracks") && (
           <p>
             Videos with no saved original language or no audio track that can be
-            safely kept are skipped.
+            safely kept are skipped. A combined review keeps the subtitle rule
+            and skips the audio rule for a title whose original language is
+            unknown.
           </p>
         )}
         {blocking && (

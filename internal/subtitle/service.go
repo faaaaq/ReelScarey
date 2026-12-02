@@ -39,13 +39,20 @@ type Preferences struct {
 	MatchPolicy     string  `json:"match_policy"`
 	Interval        int     `json:"interval_minutes"`
 	OnlyMonitored   bool    `json:"only_monitored"`
-	Revision        int     `json:"revision"`
+	// AutoCleanup selects whether a newly imported file is registered and then
+	// queued for track cleanup against the saved language profiles. It is
+	// "off" by default, so nothing runs without an explicit choice.
+	AutoCleanup string `json:"auto_cleanup"`
+	Revision    int    `json:"revision"`
 }
+
+// AutoCleanupModes are the supported automatic post-import cleanup choices.
+var AutoCleanupModes = []string{"off", "subtitles", "audio", "both"}
 
 func (s *Service) Preferences(ctx context.Context) (Preferences, error) {
 	var p Preferences
 	var tracks string
-	e := s.db.QueryRowContext(ctx, `SELECT enabled,tracks,hearing_impaired,match_policy,interval_minutes,only_monitored,revision,download_format FROM subtitle_preferences WHERE id=1`).Scan(&p.Enabled, &tracks, &p.HearingImpaired, &p.MatchPolicy, &p.Interval, &p.OnlyMonitored, &p.Revision, &p.DownloadFormat)
+	e := s.db.QueryRowContext(ctx, `SELECT enabled,tracks,hearing_impaired,match_policy,interval_minutes,only_monitored,revision,download_format,auto_cleanup FROM subtitle_preferences WHERE id=1`).Scan(&p.Enabled, &tracks, &p.HearingImpaired, &p.MatchPolicy, &p.Interval, &p.OnlyMonitored, &p.Revision, &p.DownloadFormat, &p.AutoCleanup)
 	if e == nil {
 		e = json.Unmarshal([]byte(tracks), &p.Tracks)
 	}
@@ -54,6 +61,9 @@ func (s *Service) Preferences(ctx context.Context) (Preferences, error) {
 func validatePreferences(p Preferences) error {
 	if p.DownloadFormat != "" && p.DownloadFormat != "srt" && p.DownloadFormat != "original" {
 		return problem("invalid_preferences", "Choose SRT or keep the supported original subtitle format.")
+	}
+	if p.AutoCleanup != "" && !slices.Contains(AutoCleanupModes, p.AutoCleanup) {
+		return problem("invalid_preferences", "Choose whether imported files are cleaned up automatically: off, subtitles, audio or both.")
 	}
 	if len(p.Tracks) == 0 || len(p.Tracks) > 9 || p.Interval < 60 || p.Interval > 10080 || !slices.Contains([]string{"any", "exclude", "prefer"}, p.HearingImpaired) || !slices.Contains([]string{"hash", "hash_or_release"}, p.MatchPolicy) {
 		return problem("invalid_preferences", "Choose 1–9 language/track combinations, an interval of 60–10080 minutes, and supported matching/hearing preferences.")
@@ -76,6 +86,9 @@ func (s *Service) SavePreferences(ctx context.Context, p Preferences) (Preferenc
 	if p.DownloadFormat == "" {
 		p.DownloadFormat = "srt"
 	}
+	if p.AutoCleanup == "" {
+		p.AutoCleanup = "off"
+	}
 	if e := validatePreferences(p); e != nil {
 		return p, e
 	}
@@ -85,7 +98,7 @@ func (s *Service) SavePreferences(ctx context.Context, p Preferences) (Preferenc
 		return p, e
 	}
 	defer tx.Rollback()
-	r, e := tx.ExecContext(ctx, `UPDATE subtitle_preferences SET enabled=?,tracks=?,hearing_impaired=?,match_policy=?,interval_minutes=?,only_monitored=?,download_format=?,revision=revision+1 WHERE id=1 AND revision=?`, p.Enabled, string(b), p.HearingImpaired, p.MatchPolicy, p.Interval, p.OnlyMonitored, p.DownloadFormat, p.Revision)
+	r, e := tx.ExecContext(ctx, `UPDATE subtitle_preferences SET enabled=?,tracks=?,hearing_impaired=?,match_policy=?,interval_minutes=?,only_monitored=?,download_format=?,auto_cleanup=?,revision=revision+1 WHERE id=1 AND revision=?`, p.Enabled, string(b), p.HearingImpaired, p.MatchPolicy, p.Interval, p.OnlyMonitored, p.DownloadFormat, p.AutoCleanup, p.Revision)
 	if e != nil {
 		return p, e
 	}

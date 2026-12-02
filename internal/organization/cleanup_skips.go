@@ -103,6 +103,9 @@ func sameCleanupPolicy(a, b *TrackCleanup, x, y cleanupTarget) bool {
 	if !slices.Equal(cleanupLanguages(x.Languages), cleanupLanguages(y.Languages)) {
 		return false
 	}
+	if modeDropsAudio(a.Request.Mode) && !slices.Equal(cleanupLanguages(targetAudioLanguages(x)), cleanupLanguages(targetAudioLanguages(y))) {
+		return false
+	}
 	return a.Request.Mode != "other_audio" || trackLanguage(x.Original) == trackLanguage(y.Original)
 }
 

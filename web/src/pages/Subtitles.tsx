@@ -42,6 +42,7 @@ export type SubtitlePreferences = {
   match_policy: "hash" | "hash_or_release";
   interval_minutes: number;
   only_monitored: boolean;
+  auto_cleanup?: "off" | "subtitles" | "audio" | "both";
   revision: number;
 };
 export type SubtitleProvider = {
@@ -486,6 +487,7 @@ function Preferences({
   }, [dirty]);
   const addID = useId();
   const formatID = useId();
+  const cleanupID = useId();
   const timingID = useId();
   const hearingID = useId();
   const intervalID = useId();
@@ -690,6 +692,32 @@ function Preferences({
                 <option value="original">
                   Keep original SRT, VTT, ASS or SSA
                 </option>
+              </select>
+            </FormGroup>
+            <FormGroup
+              label="Automatic track cleanup after an import"
+              htmlFor={cleanupID}
+              help="Uses these languages, the item and library language profiles, and hides unwanted tracks in place on Matroska files. It is off unless you choose a scope here."
+            >
+              <select
+                id={cleanupID}
+                value={form.auto_cleanup ?? "off"}
+                onChange={(event) =>
+                  update({
+                    ...form,
+                    auto_cleanup: event.target.value as
+                      "off" | "subtitles" | "audio" | "both",
+                  })
+                }
+              >
+                <option value="off">Off — review cleanup by hand</option>
+                <option value="subtitles">
+                  Subtitles outside the configured languages
+                </option>
+                <option value="audio">
+                  Audio outside the original and configured languages
+                </option>
+                <option value="both">Subtitles and audio</option>
               </select>
             </FormGroup>
             <div className="sub-form-actions">

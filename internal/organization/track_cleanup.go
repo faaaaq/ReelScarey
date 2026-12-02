@@ -39,6 +39,10 @@ type cleanupTarget struct {
 	Path      string   `json:"path"`
 	Original  string   `json:"original_language"`
 	Languages []string `json:"languages"`
+	// AudioLanguages is the configured audio language list. Cleanup plans
+	// written before audio/subtitle modes could be combined only carry
+	// Languages, so the audio rule falls back to it for those plans.
+	AudioLanguages []string `json:"audio_languages,omitempty"`
 }
 
 type TrackCleanup struct {
@@ -92,7 +96,7 @@ func (s *Service) PreviewTrackCleanup(ctx context.Context, request TrackCleanupR
 	if err := EnsureMediaAvailable(ctx, s.db); err != nil {
 		return Plan{}, err
 	}
-	if !slices.Contains([]string{"all_subtitles", "other_subtitles", "other_non_forced", "other_audio"}, request.Mode) ||
+	if !slices.Contains([]string{"all_subtitles", "other_subtitles", "other_non_forced", "other_audio", "other_tracks"}, request.Mode) ||
 		request.MediaID < 0 || request.FileID < 0 || request.MediaID > 0 && request.FileID > 0 {
 		return Plan{}, problem("invalid_selection", "Choose a library and a track cleanup option.")
 	}
@@ -153,22 +157,22 @@ func (s *Service) PreviewTrackCleanup(ctx context.Context, request TrackCleanupR
 			rows.Close()
 			return Plan{}, err
 		}
-		if request.Mode == "other_audio" {
-			if err = json.Unmarshal([]byte(audio), &target.Languages); err != nil {
-				rows.Close()
-				return Plan{}, err
+		var tracks []struct {
+			Language string `json:"language"`
+		}
+		if err = json.Unmarshal([]byte(subtitles), &tracks); err != nil {
+			rows.Close()
+			return Plan{}, err
+		}
+		for _, track := range tracks {
+			if !slices.Contains(target.Languages, track.Language) {
+				target.Languages = append(target.Languages, track.Language)
 			}
 		}
-		if len(target.Languages) == 0 {
-			var tracks []struct {
-				Language string `json:"language"`
-			}
-			if err = json.Unmarshal([]byte(subtitles), &tracks); err != nil {
+		if modeDropsAudio(request.Mode) {
+			if err = json.Unmarshal([]byte(audio), &target.AudioLanguages); err != nil {
 				rows.Close()
 				return Plan{}, err
-			}
-			for _, track := range tracks {
-				target.Languages = append(target.Languages, track.Language)
 			}
 		}
 		cleanup.Targets = append(cleanup.Targets, target)
@@ -211,25 +215,43 @@ func configuredLanguage(raw string, choices []string) bool {
 	return false
 }
 
+// modeDropsSubtitles reports whether a cleanup mode hides or removes subtitle
+// streams. Every mode except the audio-only one keeps its subtitle policy.
+func modeDropsSubtitles(mode string) bool { return mode != "other_audio" }
+
+// modeDropsAudio reports whether a cleanup mode hides or removes audio streams.
+func modeDropsAudio(mode string) bool { return mode == "other_audio" || mode == "other_tracks" }
+
+// targetAudioLanguages reads the audio policy of one reviewed target. Plans
+// saved before audio and subtitle scopes were separate stored the audio list in
+// Languages, so that list remains the fallback.
+func targetAudioLanguages(target cleanupTarget) []string {
+	if len(target.AudioLanguages) > 0 {
+		return target.AudioLanguages
+	}
+	return target.Languages
+}
+
 func dropEmbedded(mode string, target cleanupTarget, streams []TrackStream) []int {
 	var drop []int
 	remainingAudio := 0
+	audioLanguages := targetAudioLanguages(target)
 	for _, stream := range streams {
 		switch {
-		case mode == "other_audio" && stream.Kind == "audio":
+		case stream.Kind == "audio" && modeDropsAudio(mode):
 			code := trackLanguage(stream.Language)
-			if code == "" || configuredLanguage(stream.Language, []string{target.Original}) || configuredLanguage(stream.Language, target.Languages) {
+			if code == "" || configuredLanguage(stream.Language, []string{target.Original}) || configuredLanguage(stream.Language, audioLanguages) {
 				remainingAudio++
 			} else {
 				drop = append(drop, stream.Index)
 			}
-		case mode != "other_audio" && stream.Kind == "subtitle":
+		case stream.Kind == "subtitle" && modeDropsSubtitles(mode):
 			if mode == "all_subtitles" || !(mode == "other_non_forced" && stream.Forced) && !configuredLanguage(stream.Language, target.Languages) {
 				drop = append(drop, stream.Index)
 			}
 		}
 	}
-	if mode == "other_audio" && (remainingAudio == 0 || trackLanguage(target.Original) == "") {
+	if modeDropsAudio(mode) && (remainingAudio == 0 || trackLanguage(target.Original) == "") {
 		return nil
 	}
 	return drop
@@ -297,10 +319,20 @@ func (s *Service) prepareCleanupFile(ctx context.Context, root *os.Root, p *Plan
 	if err = idle(ctx, s.db, owner, target.ID); err != nil {
 		return err
 	}
-	if p.TrackCleanup.Request.Mode == "other_audio" && trackLanguage(target.Original) == "" {
-		target.Original, err = s.resolveOriginalLanguage(ctx, owner)
-		if err != nil || trackLanguage(target.Original) == "" {
+	mode := p.TrackCleanup.Request.Mode
+	if modeDropsAudio(mode) && trackLanguage(target.Original) == "" {
+		resolved, resolveErr := s.resolveOriginalLanguage(ctx, owner)
+		if resolveErr == nil && trackLanguage(resolved) != "" {
+			target.Original = resolved
+		} else if mode != "other_tracks" {
+			if resolveErr != nil {
+				return resolveErr
+			}
 			return problem("unknown_language", "The original language is missing. Refresh the title metadata first.")
+		} else {
+			// The combined mode keeps the subtitle policy when the title has no
+			// known original language, instead of skipping the whole video.
+			mode = "other_subtitles"
 		}
 	}
 	bounded := p.TrackCleanup.Request.Action == "disable" && p.TrackCleanup.Request.Verification != "full"
@@ -370,11 +402,10 @@ func (s *Service) prepareCleanupFile(ctx context.Context, root *os.Root, p *Plan
 	if err = checkSource(ctx, root, old, false); err != nil {
 		return err
 	}
-	mode := p.TrackCleanup.Request.Mode
 	var sidecars []Companion
 	// Disabling hides embedded Matroska tracks in place; external subtitle files
 	// are left in place and never deleted.
-	if mode != "other_audio" && !disable {
+	if modeDropsSubtitles(mode) && !disable {
 		sidecars, err = s.cleanupSidecars(ctx, root, target, mode, p.ID)
 		if err != nil {
 			return err
@@ -392,7 +423,8 @@ func (s *Service) prepareCleanupFile(ctx context.Context, root *os.Root, p *Plan
 		}
 	}
 	drop := dropEmbedded(mode, target, streams)
-	if mode == "other_audio" && len(drop) == 0 {
+	if modeDropsAudio(mode) && len(drop) == 0 {
+		audioLanguages := targetAudioLanguages(target)
 		var matching, known bool
 		for _, stream := range streams {
 			if stream.Kind != "audio" {
@@ -400,7 +432,7 @@ func (s *Service) prepareCleanupFile(ctx context.Context, root *os.Root, p *Plan
 			}
 			code := trackLanguage(stream.Language)
 			known = known || code != ""
-			matching = matching || code == "" || configuredLanguage(stream.Language, []string{target.Original}) || configuredLanguage(stream.Language, target.Languages)
+			matching = matching || code == "" || configuredLanguage(stream.Language, []string{target.Original}) || configuredLanguage(stream.Language, audioLanguages)
 		}
 		if known && !matching {
 			return problem("all_audio", "Removing these tracks would leave the video without audio.")

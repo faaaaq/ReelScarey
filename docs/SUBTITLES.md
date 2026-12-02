@@ -56,6 +56,30 @@ are global in this milestone, with no per-show override or verified audio-langua
 rule. Signs/forced variants can be requested for any registered movie/show; they
 are not conditional on an inferred spoken language.
 
+## Automatic track cleanup after import (schema 122)
+
+**Subtitles → Languages & tracks → Automatic track cleanup after an import**
+chooses whether a completed download is cleaned up on its own. The options are
+off (default), subtitles, audio, or both. It uses the same language policy as a
+manual cleanup: the item's language profile, then the library default, then the
+global subtitle preferences for subtitles, and the profile's audio languages
+plus the title's original language for audio.
+
+Each imported file is registered exactly as before and then reviewed as a
+`track_cleanup` plan for that one file. The plan is an ordinary durable job, so
+it shows up in Activity with the same progress, skip reasons and stop control,
+and it waits behind any library work that owns the same files. A completed
+import is never rolled back or failed because cleanup could not be queued: a
+busy library, an unsafe recovery journal or a disabled track tool only logs a
+warning and the owner can still run the cleanup by hand. Nothing is queued when
+the effective subtitle language list is empty, because that would mean removing
+every subtitle.
+
+Automatic cleanup only covers download imports. Manually registered existing
+library files and YouTube imports keep their explicit review, so a scan never
+rewrites media on its own. Matroska files are hidden in place by default; other
+containers are reported as skipped.
+
 ## Detection and timing
 
 Each check opens only a registered video under the media root. The first check

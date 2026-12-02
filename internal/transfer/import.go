@@ -694,6 +694,15 @@ func (i *Importer) commitPublished(ctx context.Context, j Job, p importPlan, fol
 	if staged, e := folder.Lstat(p.Stage); e == nil && staged.Mode().IsRegular() && os.SameFile(staged, info) {
 		_ = folder.Remove(p.Stage)
 	}
+	// The bytes and catalog rows are committed, so automatic track cleanup is a
+	// best-effort follow-up: it queues the same reviewed plan the owner would
+	// create by hand, and a refusal never turns the import into a failure.
+	var fileID int64
+	if e = s.db.QueryRowContext(ctx, `SELECT id FROM media_files WHERE download_id=? AND file_index=? AND relative_path=? AND sha256=?`, j.ID, j.importIndex(), p.Destination, p.Hash).Scan(&fileID); e == nil {
+		if cleanupErr := organization.New(s.db, s.cfg).QueueAutomaticTrackCleanup(ctx, j.MovieID, fileID); cleanupErr != nil && s.logger != nil {
+			s.logger.Warn("automatic track cleanup was not queued", "download", j.ID, "file", fileID, "error", cleanupErr)
+		}
+	}
 	return nil
 }
 

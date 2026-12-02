@@ -21,6 +21,7 @@ const initial: SubtitlePreferences = {
   match_policy: "hash_or_release",
   interval_minutes: 360,
   only_monitored: true,
+  auto_cleanup: "off",
   revision: 1,
 };
 const provider: SubtitleProvider = {
@@ -243,6 +244,23 @@ describe("subtitles", () => {
       download_format: "original",
       revision: 1,
       enabled: false,
+    });
+  });
+  it("starts with automatic track cleanup off and saves the chosen scope", async () => {
+    const fetch = setup();
+    mount();
+    const select = await screen.findByLabelText(
+      "Automatic track cleanup after an import",
+    );
+    expect(select).toHaveValue("off");
+    await userEvent.selectOptions(select, "both");
+    await userEvent.click(
+      screen.getByRole("button", { name: "Save languages & tracks" }),
+    );
+    await screen.findByText("Subtitle preferences saved.");
+    const call = fetch.mock.calls.find(([, o]) => o?.method === "PUT");
+    expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({
+      auto_cleanup: "both",
     });
   });
   it("starts with separate English full, signs and forced tracks and saves without Torznab", async () => {

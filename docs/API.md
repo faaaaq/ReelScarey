@@ -1932,7 +1932,8 @@ files remain outside the operation.
   blocked. The dialog and progress banner link directly to the saved job.
 - `POST /api/v1/subtitles/track-cleanup` reviews a video scope and language
   policy. Set `mode` to `all_subtitles`, `other_subtitles`,
-  `other_non_forced`, or `other_audio`. The optional `library` is a saved
+  `other_non_forced`, `other_audio`, or `other_tracks` (subtitles and audio in
+  one reviewed pass). The optional `library` is a saved
   organization library key. An optional `media_id` or `file_id` narrows the
   scope. Omitting these fields covers all registered video libraries.
   `action` chooses the outcome: `remove` (default) rewrites the container
@@ -2005,6 +2006,17 @@ files remain outside the operation.
 - Audio cleanup keeps the original language, the configured languages, and
   audio whose language tag is unknown. It skips a video when the original
   language cannot be determined or the operation would leave no audio.
+  `other_tracks` applies that audio rule and the subtitle rule to the same
+  video; when a title has no known original language it keeps the subtitle
+  rule and leaves the audio tracks alone instead of skipping the file.
+- `GET/PUT /api/v1/subtitles/preferences` also carries `auto_cleanup`
+  (`off` default, `subtitles`, `audio` or `both`). When it is not `off`, each
+  registered download import is reviewed and queued as an ordinary
+  `track_cleanup` plan for that exact file, using the same item/library/global
+  language policy. An empty configured language list queues nothing, because an
+  empty policy would otherwise mean "remove every subtitle". Queueing is best
+  effort: a busy library or an unsafe journal never fails the completed import,
+  and the plan waits like any other organization job.
 
 ### TheTVDB television fallback
 

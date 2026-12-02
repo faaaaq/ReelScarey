@@ -46,6 +46,11 @@ Historical native and package results below remain as records of past work.
   with `mkvpropedit` (seconds, no rewrite, every track and external subtitle
   kept), for Matroska files, verified against `mkvmerge` and live before/after
   probes so older catalog records without indexes or flags remain supported.
+- [x] Automatic track cleanup after import: choose subtitles, audio, or both in
+  Subtitles → Languages & tracks, and every completed download import queues the
+  same reviewed cleanup plan for its exact file instead of waiting for a manual
+  pass. One cleanup mode covers subtitles and audio together, and a title's
+  detail page offers all three scopes in the same dialog.
 
 - [x] Permanent library-file and external subtitle deletion after review, with
   an explicit keep-files option. Large movie reviews use bounded file checks;
