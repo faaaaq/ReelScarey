@@ -105,7 +105,7 @@ jobs:
           printf '%s\n' "${{ steps.build.outputs.digest }}" > "${{ runner.temp }}/digests/amd64"
 
       - name: Upload amd64 digest
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: digests-amd64
           path: ${{ runner.temp }}/digests/*
@@ -246,7 +246,7 @@ jobs:
           printf '%s\n' "${{ steps.build.outputs.digest }}" > "${{ runner.temp }}/digests/arm64"
 
       - name: Upload arm64 digest
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: digests-arm64
           path: ${{ runner.temp }}/digests/*
