@@ -78,6 +78,15 @@ search tries one eligible season pack first for each season with multiple
 missing episodes; if no pack qualifies, it searches the individual episodes.
 Pack titles are still excluded from single-episode identity matching.
 
+Owner-written library release rules (Releases → Release blacklist → **Library
+release rules**) are evaluated with the same decisions. Each title uses the
+rules of its effective library, so a phrase can reject releases for Movies while
+TV or Anime keep matching. A rejection is recorded as
+`Excluded for this library: <phrase>`, which makes false positives visible in the
+run history instead of silently dropping candidates. Rules are independent of
+quality profiles: they do not change, and are not changed by, profile terms or
+revisions, and removing a rule never re-grabs a release already in the queue.
+
 ## Title searches from library pages
 
 **Search** buttons on a movie, show or episode (and in the Activity review

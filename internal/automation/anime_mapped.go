@@ -43,8 +43,12 @@ func (s *Service) mappedEligibility(ctx context.Context, mediaID int64) (map[int
 	}
 	defer rows.Close()
 	out := map[int64]searchTarget{}
+	rules, e := s.exclusions(ctx)
+	if e != nil {
+		return nil, e
+	}
 	for rows.Next() {
-		t, e := scanTarget(rows)
+		t, e := s.scanTargetWith(rows, rules)
 		if e != nil {
 			return nil, e
 		}
@@ -312,7 +316,7 @@ func (s *Service) mappedGuard(c claim, plan mappedPlan, profile quality.Profile)
 			if expected.EpisodeID == nil || !targetIDs[*expected.EpisodeID] {
 				return ErrLease
 			}
-			fresh, err := scanTarget(tx.QueryRowContext(ctx, targetSQL+` WHERE key=?`, date, 0, expected.Key))
+			fresh, err := s.scanTarget(ctx, tx.QueryRowContext(ctx, targetSQL+` WHERE key=?`, date, 0, expected.Key))
 			if errors.Is(err, sql.ErrNoRows) {
 				return ErrLease
 			}

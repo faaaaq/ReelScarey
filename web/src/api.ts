@@ -1174,6 +1174,14 @@ export type ReleaseBlacklistEntry = {
   expires_at: number;
 };
 
+// One owner-written word or phrase that makes releases ineligible for a library.
+export type ReleaseExclusion = {
+  id: number;
+  library_key: string;
+  pattern: string;
+  created_at: number;
+};
+
 export type DuplicateFile = {
   id: number;
   relative_path: string;

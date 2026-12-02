@@ -1825,6 +1825,24 @@ with `expires_at: 0` is permanent. Blocked releases are refused when a download
 is queued with `release_blacklisted`. The release key is a normalized torrent
 infohash or SHA-256 NZB identity, never a credential.
 
+Library release rules are separate from that blacklist. They are owner-written
+words or phrases scoped to one organization library, stored in
+`library_release_exclusions` (schema 123). `GET
+/api/v1/releases/exclusions` returns `{items:[{id,library_key,pattern,created_at}]}`;
+`POST` accepts `{library_key,pattern}` and returns the created rule with `201`;
+`DELETE /api/v1/releases/exclusions/{id}` removes one. A rule must name a saved
+library, contain 1–80 characters, normalize to at least one letter or digit and
+be unique within its library; a library holds at most 200 rules and a duplicate
+is answered `400 invalid_exclusion`. Rejections use `400 invalid_library` or
+`400 invalid_exclusion`.
+Matching is by whole words on the normalized release title, ignoring case and
+punctuation, and also accepts a glued form so `10-bit` rejects `10bit`. The
+effective library of a title (its assignment, else the anime/movie/TV default)
+selects the rules, and they are applied while automatic decisions are evaluated
+— scheduled searches, the release feed check and announces — adding
+`Excluded for this library: <phrase>` to that release's recorded reasons.
+Manual release picks and already queued downloads are unchanged.
+
 Administrator GET `/api/v1/duplicates?limit=100` returns a read-only duplicate
 review. Groups are joined by movie or episode identity; `probable_duplicate`
 requires every file to match on size, SHA-256 and inspected resolution.

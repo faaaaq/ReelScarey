@@ -427,7 +427,7 @@ func (s *Service) rssDeferralGuard(id int64, owner string, t searchTarget, p qua
 		// Every target revision the wake match depended on is unchanged, and
 		// the episode is still eligible on today's date.
 		date := s.now().Format("2006-01-02")
-		current, e := scanTarget(tx.QueryRowContext(ctx, targetSQL+` WHERE key=?`, date, 1, t.Key))
+		current, e := s.scanTarget(ctx, tx.QueryRowContext(ctx, targetSQL+` WHERE key=?`, date, 1, t.Key))
 		if errors.Is(e, sql.ErrNoRows) {
 			return ErrLease
 		}

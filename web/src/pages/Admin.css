@@ -1019,6 +1019,17 @@ a.scan-metric:hover {
   text-align: right;
 }
 
+.blk-rule-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px 12px;
+}
+
+.blk-rule-form input {
+  min-width: 220px;
+}
+
 /* Duplicate review ----------------------------------------------------- */
 .dup-group {
   margin-bottom: 18px;

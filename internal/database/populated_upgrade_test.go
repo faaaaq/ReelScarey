@@ -43,7 +43,8 @@ func TestPopulatedDatabaseUpgradeAddsEvidenceAndPlaybackState(t *testing.T) {
 	}
 	// Schema 122 adds a column to a table that this downgrade keeps. Drop it
 	// while every depended-on table still exists, before the script below
-	// removes tables that surviving triggers still name.
+	// removes tables that surviving triggers still name. Schema 123's table is
+	// dropped by that script with the other post-109 objects.
 	if _, err = raw.Exec(`ALTER TABLE subtitle_preferences DROP COLUMN auto_cleanup`); err != nil {
 		t.Fatal(err)
 	}
@@ -105,6 +106,7 @@ func TestPopulatedDatabaseUpgradeAddsEvidenceAndPlaybackState(t *testing.T) {
 		DROP TABLE music_upgrade_rate;
 		DROP TABLE account_sessions;
 		DROP TABLE accounts;
+		DROP TABLE library_release_exclusions;
 		PRAGMA foreign_keys=ON`)
 	if err != nil {
 		t.Fatal(err)
@@ -122,8 +124,8 @@ func TestPopulatedDatabaseUpgradeAddsEvidenceAndPlaybackState(t *testing.T) {
 	}
 	defer upgraded.Close()
 	version, err := database.Version(ctx, upgraded)
-	if err != nil || version != 122 {
-		t.Fatalf("schema version = %d, want 122: %v", version, err)
+	if err != nil || version != 123 {
+		t.Fatalf("schema version = %d, want 123: %v", version, err)
 	}
 	var title, origin, evidence string
 	var duration int

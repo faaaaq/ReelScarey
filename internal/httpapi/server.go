@@ -679,6 +679,8 @@ func New(db *sql.DB, cfg config.Config, logger *slog.Logger, assets fs.FS, versi
 	mux.HandleFunc("/api/v1/releases", method(http.MethodGet, s.searchReleases))
 	mux.HandleFunc("/api/v1/releases/blacklist", method(http.MethodGet, s.releaseBlacklist))
 	mux.HandleFunc("/api/v1/releases/blacklist/{id}", method(http.MethodDelete, s.releaseBlacklistEntry))
+	mux.HandleFunc("/api/v1/releases/exclusions", s.releaseExclusions)
+	mux.HandleFunc("/api/v1/releases/exclusions/{id}", s.releaseExclusionEntry)
 	mux.HandleFunc("/api/v1/duplicates", method(http.MethodGet, s.duplicateReview))
 	mux.HandleFunc("/api/v1/duplicates/dismiss", method(http.MethodPost, s.duplicateDismiss))
 	mux.HandleFunc("/api/v1/duplicates/dismiss/restore", method(http.MethodPost, s.duplicateRestore))

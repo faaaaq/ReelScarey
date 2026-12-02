@@ -51,6 +51,11 @@ Historical native and package results below remain as records of past work.
   same reviewed cleanup plan for its exact file instead of waiting for a manual
   pass. One cleanup mode covers subtitles and audio together, and a title's
   detail page offers all three scopes in the same dialog.
+- [x] Custom release exclusions per library: owner-written words and phrases on
+  the Release blacklist page make any matching release ineligible for a
+  library's automatic grabs, with the phrase recorded in the decision. Rules
+  follow each title's effective library and stay separate from quality-profile
+  terms and per-release blacklist failures.
 
 - [x] Permanent library-file and external subtitle deletion after review, with
   an explicit keep-files option. Large movie reviews use bounded file checks;

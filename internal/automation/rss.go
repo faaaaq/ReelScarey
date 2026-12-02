@@ -513,8 +513,13 @@ func (s *Service) futureIndex(ctx context.Context, present rssIndex, limit int) 
 		movieFiles:   present.movieFiles,
 		episodeFiles: present.episodeFiles,
 	}
+	rules, e := s.exclusions(ctx)
+	if e != nil {
+		rows.Close()
+		return rssIndex{}, e
+	}
 	for rows.Next() {
-		t, e := scanTarget(rows)
+		t, e := s.scanTargetWith(rows, rules)
 		if e != nil {
 			rows.Close()
 			return rssIndex{}, e
@@ -840,7 +845,7 @@ func (s *Service) rssGuard(c rssClaim, t searchTarget, p quality.Profile) transf
 			return ErrLease
 		}
 		date := s.now().Format("2006-01-02")
-		current, e := scanTarget(tx.QueryRowContext(ctx, targetSQL+` WHERE key=?`, date, 1, t.Key))
+		current, e := s.scanTarget(ctx, tx.QueryRowContext(ctx, targetSQL+` WHERE key=?`, date, 1, t.Key))
 		if errors.Is(e, sql.ErrNoRows) {
 			return ErrLease
 		}

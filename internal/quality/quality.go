@@ -59,6 +59,10 @@ type Target struct {
 	SeriesCodec         string
 	SeriesGroup         string
 	SeriesRulesRevision int
+	// ExcludedPhrases are the owner's library release rules for this title,
+	// already normalized. A release title containing one of them as whole words
+	// is ineligible, so the reason appears in the recorded decision.
+	ExcludedPhrases []string
 	// Pack marks a season/range/complete-series target. Episode identity is
 	// replaced by show title and season/collection evidence.
 	Pack bool
@@ -324,6 +328,11 @@ func EvaluateWithOptions(p Profile, t Target, r Release, opts EvaluateOptions) D
 				reject("Excluded term: " + term)
 			}
 		}
+	}
+	// The owner's library release rules are independent of the quality profile:
+	// they never change, and are never shadowed by, the profile's own terms.
+	if pattern := ExcludedBy(r.Title, t.ExcludedPhrases); pattern != "" {
+		reject("Excluded for this library: " + pattern)
 	}
 	// Prefer the cutoff, then lower allowed resolutions, then higher ones.
 	q := d.Quality

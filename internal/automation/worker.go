@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/faaaaq/ReelScarey/internal/quality"
+	"github.com/faaaaq/ReelScarey/internal/releaseguard"
 	"github.com/faaaaq/ReelScarey/internal/transfer"
 )
 
@@ -30,6 +31,10 @@ type searchTarget struct {
 	CategoryRevision   int
 	VersionRevision    int
 	NumberingRevision  int64
+	// LibraryKey is the effective organization library for this title. It
+	// selects the owner's release exclusions, so the rule set is always the one
+	// saved for the library the title lives in.
+	LibraryKey string
 }
 
 // futureTargetSQL selects the same eligible targets with the TV air-date
@@ -46,19 +51,18 @@ var futureTargetSQL = strings.Replace(targetSQL, `e.air_date<=?`, `e.air_date>?`
 // regardless of their saved release date so a release that lands earlier than
 // scheduled is not skipped; TV episodes still require a valid aired date.
 // TV metadata is loaded explicitly by the owner; the scheduler does not invent it.
-const targetSQL = `SELECT key,media_id,episode_id,title,year,season,episode,probe,profile_id,assignment_revision,category,anime_mode,alternate_titles,absolute_number,anime_revision,anime_search_title,category_revision,numbering_revision,rule_codec,rule_group,rule_revision,movie_version,version_revision FROM (
+const targetSQL = `SELECT key,media_id,episode_id,title,year,season,episode,probe,profile_id,assignment_revision,category,anime_mode,alternate_titles,absolute_number,anime_revision,anime_search_title,category_revision,numbering_revision,rule_codec,rule_group,rule_revision,movie_version,version_revision,library_key FROM (
  SELECT printf('m:%020d',m.id)||CASE WHEN mv.version='' THEN '' ELSE ':'||mv.version END AS key,m.id AS media_id,NULL AS episode_id,m.title,m.year,0 AS season,0 AS episode,COALESCE(f.probe_json,'') AS probe,
  CASE mv.version WHEN 'hd' THEN vs.hd_profile_id WHEN 'uhd' THEN vs.uhd_profile_id ELSE COALESCE(a.profile_id,ss.default_profile_id) END AS profile_id,
- COALESCE(a.revision,0) AS assignment_revision,m.category,'' AS anime_mode,'[]' AS alternate_titles,NULL AS absolute_number,0 AS anime_revision,'' AS anime_search_title,m.category_revision,0 AS numbering_revision,'' AS rule_codec,'' AS rule_group,0 AS rule_revision,mv.version AS movie_version,COALESCE(vs.revision,0) AS version_revision
+ COALESCE(a.revision,0) AS assignment_revision,m.category,'' AS anime_mode,'[]' AS alternate_titles,NULL AS absolute_number,0 AS anime_revision,'' AS anime_search_title,m.category_revision,0 AS numbering_revision,'' AS rule_codec,'' AS rule_group,0 AS rule_revision,mv.version AS movie_version,COALESCE(vs.revision,0) AS version_revision,COALESCE(o.library_key,CASE WHEN m.category='anime' THEN 'anime' WHEN m.kind='movie' THEN 'movies' ELSE 'tv' END) AS library_key
  FROM media_items m CROSS JOIN search_schedule ss CROSS JOIN (SELECT '' AS version UNION ALL SELECT 'hd' UNION ALL SELECT 'uhd') mv
  LEFT JOIN movie_version_settings vs ON vs.media_id=m.id LEFT JOIN item_automation a ON a.media_id=m.id
- LEFT JOIN media_files f ON f.id=(SELECT vf.id FROM media_files vf WHERE vf.movie_id=m.id AND (mv.version='' OR vf.video_resolution=0 OR (mv.version='hd' AND vf.video_resolution BETWEEN 1 AND 1080) OR (mv.version='uhd' AND vf.video_resolution=2160)) ORDER BY vf.video_resolution DESC,vf.id LIMIT 1)
+ LEFT JOIN media_organization o ON o.media_id=m.id LEFT JOIN media_files f ON f.id=(SELECT vf.id FROM media_files vf WHERE vf.movie_id=m.id AND (mv.version='' OR vf.video_resolution=0 OR (mv.version='hd' AND vf.video_resolution BETWEEN 1 AND 1080) OR (mv.version='uhd' AND vf.video_resolution=2160)) ORDER BY vf.video_resolution DESC,vf.id LIMIT 1)
  WHERE m.kind='movie' AND ((COALESCE(vs.enabled,0)=0 AND mv.version='') OR (vs.enabled=1 AND mv.version<>''))
  AND m.monitored=1
  AND NOT EXISTS(SELECT 1 FROM downloads d WHERE d.movie_id=m.id AND d.kind='movie' AND d.state NOT IN ('completed','cancelled') AND (mv.version='' OR d.movie_version IN ('','additional','replacement',mv.version)))
  UNION ALL
- SELECT printf('e:%020d',e.id),m.id,e.id,m.title,m.year,s.number,e.number,COALESCE(f.probe_json,''),COALESCE(a.profile_id,ss.default_profile_id),COALESCE(a.revision,0),m.category,COALESCE(ans.mode,'disabled'),COALESCE(ans.alternate_titles,'[]'),an.absolute_number,COALESCE(ans.revision,0),COALESCE(ans.search_title,''),m.category_revision,d.revision,COALESCE(rr.codec,''),COALESCE(rr.release_group,''),COALESCE(rr.revision,0),'',0
- FROM episodes e JOIN seasons s ON s.id=e.season_id JOIN media_items m ON m.id=s.series_id JOIN series_details d ON d.media_id=m.id CROSS JOIN search_schedule ss LEFT JOIN item_automation a ON a.media_id=m.id LEFT JOIN media_files f ON f.id=(SELECT ef.media_file_id FROM episode_files ef WHERE ef.episode_id=e.id ORDER BY ef.media_file_id LIMIT 1) LEFT JOIN anime_search_settings ans ON ans.media_id=m.id LEFT JOIN anime_episode_numbers an ON an.episode_id=e.id LEFT JOIN series_release_rules rr ON rr.media_id=m.id
+ SELECT printf('e:%020d',e.id),m.id,e.id,m.title,m.year,s.number,e.number,COALESCE(f.probe_json,''),COALESCE(a.profile_id,ss.default_profile_id),COALESCE(a.revision,0),m.category,COALESCE(ans.mode,'disabled'),COALESCE(ans.alternate_titles,'[]'),an.absolute_number,COALESCE(ans.revision,0),COALESCE(ans.search_title,''),m.category_revision,d.revision,COALESCE(rr.codec,''),COALESCE(rr.release_group,''),COALESCE(rr.revision,0),'',0,COALESCE(o.library_key,CASE WHEN m.category='anime' THEN 'anime' WHEN m.kind='movie' THEN 'movies' ELSE 'tv' END) FROM episodes e JOIN seasons s ON s.id=e.season_id JOIN media_items m ON m.id=s.series_id JOIN series_details d ON d.media_id=m.id CROSS JOIN search_schedule ss LEFT JOIN item_automation a ON a.media_id=m.id LEFT JOIN media_organization o ON o.media_id=m.id LEFT JOIN media_files f ON f.id=(SELECT ef.media_file_id FROM episode_files ef WHERE ef.episode_id=e.id ORDER BY ef.media_file_id LIMIT 1) LEFT JOIN anime_search_settings ans ON ans.media_id=m.id LEFT JOIN anime_episode_numbers an ON an.episode_id=e.id LEFT JOIN series_release_rules rr ON rr.media_id=m.id
  WHERE m.monitored=1 AND s.monitored=1 AND e.monitored=1 AND s.loaded_at<>'' AND length(e.air_date)=10 AND substr(e.air_date,1,4) BETWEEN '0001' AND '9999' AND date(e.air_date,'+0 days')=e.air_date AND e.air_date<=?
  AND (m.category='standard' OR (m.category='anime' AND ((s.number>0 AND ans.mode IN ('season','absolute')) OR (ans.mode='mapped' AND (s.number>0 OR ans.include_specials=1)) OR (?=1 AND COALESCE(ans.mode,'disabled')='disabled' AND s.number>0))))
  AND NOT EXISTS(SELECT 1 FROM episode_downloads ed JOIN downloads d ON d.id=ed.download_id WHERE ed.episode_id=e.id AND d.state NOT IN ('completed','cancelled'))
@@ -67,7 +71,7 @@ const targetSQL = `SELECT key,media_id,episode_id,title,year,season,episode,prob
 func scanTarget(row interface{ Scan(...any) error }) (searchTarget, error) {
 	var t searchTarget
 	var category, aliases string
-	e := row.Scan(&t.Key, &t.MediaID, &t.EpisodeID, &t.Title, &t.Year, &t.Season, &t.Episode, &t.Probe, &t.ProfileID, &t.AssignmentRevision, &category, &t.AnimeMode, &aliases, &t.AbsoluteNumber, &t.AnimeRevision, &t.AnimeSearchTitle, &t.CategoryRevision, &t.NumberingRevision, &t.SeriesCodec, &t.SeriesGroup, &t.SeriesRulesRevision, &t.MovieVersion, &t.VersionRevision)
+	e := row.Scan(&t.Key, &t.MediaID, &t.EpisodeID, &t.Title, &t.Year, &t.Season, &t.Episode, &t.Probe, &t.ProfileID, &t.AssignmentRevision, &category, &t.AnimeMode, &aliases, &t.AbsoluteNumber, &t.AnimeRevision, &t.AnimeSearchTitle, &t.CategoryRevision, &t.NumberingRevision, &t.SeriesCodec, &t.SeriesGroup, &t.SeriesRulesRevision, &t.MovieVersion, &t.VersionRevision, &t.LibraryKey)
 	t.TV = t.EpisodeID != nil
 	// An Anime show with automatic Anime searching off is still a monitored
 	// show: an explicit bulk search treats it as a standard SxxExx title
@@ -78,6 +82,34 @@ func scanTarget(row interface{ Scan(...any) error }) (searchTarget, error) {
 	}
 	return t, e
 }
+
+// exclusions snapshots the owner's library release rules. One map is loaded per
+// pass and reused so every decision in that pass sees the same policy.
+func (s *Service) exclusions(ctx context.Context) (map[string][]string, error) {
+	return releaseguard.NewExclusions(s.db).ByLibrary(ctx)
+}
+
+// scanTarget loads the effective library's release rules onto the target. A
+// rule added later affects later evaluations only; a decision already recorded
+// keeps the reason it was made with.
+func (s *Service) scanTarget(ctx context.Context, row interface{ Scan(...any) error }) (searchTarget, error) {
+	rules, err := s.exclusions(ctx)
+	if err != nil {
+		return searchTarget{}, err
+	}
+	return s.scanTargetWith(row, rules)
+}
+
+// scanTargetWith attaches already-loaded rules, for callers reading many rows.
+func (s *Service) scanTargetWith(row interface{ Scan(...any) error }, rules map[string][]string) (searchTarget, error) {
+	t, err := scanTarget(row)
+	if err != nil {
+		return t, err
+	}
+	t.ExcludedPhrases = rules[t.LibraryKey]
+	return t, nil
+}
+
 func (s *Service) targets(ctx context.Context, cursor string, limit int, focusMedia, focusEpisode string, focusSeason int, focusKind string) ([]searchTarget, error) {
 	date := s.now().Format("2006-01-02")
 	out := []searchTarget{}
@@ -119,6 +151,10 @@ func (s *Service) targets(ctx context.Context, cursor string, limit int, focusMe
 	// focused target after its turn would leave a search-only request running
 	// forever because a missing item can never be satisfied.
 	focused := focusMedia != "" || focusEpisode != "" || focusSeason > 0 || focusKind != ""
+	rules, e := s.exclusions(ctx)
+	if e != nil {
+		return nil, e
+	}
 	for pass := 0; pass < 2 && len(out) < limit; pass++ {
 		suffix := ` WHERE key>?` + filter + ` ORDER BY key LIMIT ?`
 		args2 := append([]any{date, boolInt(focused), cursor}, args...)
@@ -136,7 +172,7 @@ func (s *Service) targets(ctx context.Context, cursor string, limit int, focusMe
 			return nil, e
 		}
 		for rows.Next() {
-			t, e := scanTarget(rows)
+			t, e := s.scanTargetWith(rows, rules)
 			if e != nil {
 				rows.Close()
 				return nil, e
@@ -254,7 +290,7 @@ func (s *Service) guard(c claim, t searchTarget, p quality.Profile) transfer.Que
 			return ErrLease
 		}
 		date := s.now().Format("2006-01-02")
-		current, e := scanTarget(tx.QueryRowContext(ctx, targetSQL+` WHERE key=?`, date, 1, t.Key))
+		current, e := s.scanTarget(ctx, tx.QueryRowContext(ctx, targetSQL+` WHERE key=?`, date, 1, t.Key))
 		if errors.Is(e, sql.ErrNoRows) {
 			return ErrLease
 		}
@@ -696,8 +732,12 @@ func (s *Service) seasonTargets(ctx context.Context, mediaID int64, season int) 
 	}
 	defer rows.Close()
 	out := []searchTarget{}
+	rules, e := s.exclusions(ctx)
+	if e != nil {
+		return nil, e
+	}
 	for rows.Next() {
-		t, e := scanTarget(rows)
+		t, e := s.scanTargetWith(rows, rules)
 		if e != nil {
 			return nil, e
 		}
@@ -843,7 +883,7 @@ func (s *Service) guardPack(c claim, group []searchTarget, p quality.Profile) tr
 		date := s.now().Format("2006-01-02")
 		for _, vt := range v.Targets {
 			key := fmt.Sprintf("e:%020d", vt.EpisodeID)
-			current, e := scanTarget(tx.QueryRowContext(ctx, targetSQL+` WHERE key=?`, date, 1, key))
+			current, e := s.scanTarget(ctx, tx.QueryRowContext(ctx, targetSQL+` WHERE key=?`, date, 1, key))
 			if errors.Is(e, sql.ErrNoRows) {
 				return ErrLease
 			}

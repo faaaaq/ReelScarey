@@ -513,7 +513,7 @@ func (s *Service) announceGuard(owner string, ev announceEvent, t searchTarget, 
 		}
 		// Every target revision the match depended on is unchanged.
 		date := s.now().Format("2006-01-02")
-		current, e := scanTarget(tx.QueryRowContext(ctx, targetSQL+` WHERE key=?`, date, 1, t.Key))
+		current, e := s.scanTarget(ctx, tx.QueryRowContext(ctx, targetSQL+` WHERE key=?`, date, 1, t.Key))
 		if errors.Is(e, sql.ErrNoRows) {
 			return ErrLease
 		}
