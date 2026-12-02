@@ -1,7 +1,7 @@
 {
   "name": "reelscarey-web",
   "private": true,
-  "version": "0.54.79",
+  "version": "0.54.80",
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
