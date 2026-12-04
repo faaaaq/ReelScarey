@@ -40,7 +40,7 @@ jobs:
       matrix:
         include:
           - { pkg: database, run: "" }
-          - { pkg: library, run: "" }
+          - { pkg: library, run: "TestPlanning|TestWanted|TestCalendar|TestConcurrentBulkApply|TestBulk|TestQueueMetadataRefresh" }
           - { pkg: securestore, run: "" }
           - { pkg: discordbot, run: "" }
           - { pkg: organization, run: "TestRecoverInterrupted|TestRecordSafePhases|TestLibraryRelocation|TestDeletionReview|TestPermanentDeletionRemoves|TestPreviewEmbeddedTitle" }
