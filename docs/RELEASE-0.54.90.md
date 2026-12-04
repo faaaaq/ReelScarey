@@ -89,4 +89,15 @@
 
 ## Publication and live deployment
 
-Publication run: pending.
+Docker publication run `47428779261` passed: the verify gate, the amd64 and
+arm64 builds and the manifest job all succeeded. The verified multi-architecture
+manifest digest for `0.54.90`, `latest` and the release commit tag is
+`sha256:95eeab7d1c04c4bccd974ffd14674824e2f7e6cb596a0c82687132c5b11f6eca`.
+Build provenance was attested.
+
+Live deployment is pending. SSH to `scareypit` (192.168.1.47) timed out from the
+review environment on 2026-12-04, which the contributor guide allows for
+sockets-blocked environments. The pending upgrade is: back up `compose.yml` and
+the configuration/database, change the Compose image to the `0.54.90` tag,
+`docker compose pull`, recreate the service, then verify the reported version
+and readiness.
