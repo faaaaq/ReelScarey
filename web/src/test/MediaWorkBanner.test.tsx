@@ -264,6 +264,55 @@ describe("media work banner", () => {
     ).toHaveAttribute("href", "/jobs/update-9");
   });
 
+  it("names the title an active rewrite is changing", async () => {
+    const fetch = vi.fn(async (url: string) => {
+      if (url.endsWith("/organization/active"))
+        return Response.json({
+          active: false,
+          title_queue: {
+            paused: false,
+            pending: 2,
+            active_plan_id: "update-9",
+            active_title: "First feature",
+            active_path: "Old/First feature.mkv",
+          },
+        });
+      return undefined as unknown as Response;
+    });
+    vi.stubGlobal("fetch", fetch);
+    mount();
+    expect(await screen.findByText("Rewriting First feature")).toBeVisible();
+  });
+
+  it("names the single file a title update is waiting for", async () => {
+    const fetch = vi.fn(async (url: string) => {
+      if (url.endsWith("/organization/active"))
+        return Response.json({
+          active: false,
+          title_queue: {
+            paused: false,
+            pending: 1,
+            files: [
+              {
+                file_id: 41,
+                media_id: 1,
+                title: "First feature",
+                year: 1999,
+                kind: "movie",
+                relative_path: "Old/First feature.mkv",
+              },
+            ],
+          },
+        });
+      return undefined as unknown as Response;
+    });
+    vi.stubGlobal("fetch", fetch);
+    mount();
+    expect(
+      await screen.findByText("Title update for First feature waiting"),
+    ).toBeVisible();
+  });
+
   it("links a wait-only queue to the organization jobs view", async () => {
     const fetch = vi.fn(async (url: string) => {
       if (url.endsWith("/organization/active"))

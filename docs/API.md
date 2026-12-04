@@ -2012,8 +2012,12 @@ files remain outside the operation.
   `replacement`, `folder_move` or `organization`. Track-cleanup plans carry
   `processed`, `total`, `changed`, `skipped`, `dropped` and bounded `issues`,
   so any page can show live progress without downloading plan snapshots.
-  Each response also carries `title_queue:{paused,pending,active_plan_id?}`, the
-  durable automatic embedded-title queue, and `stoppable` on the plan reports
+  Each response also carries `title_queue:{paused,pending,active_plan_id?,active_title?,active_path?,files?,message?}`, the
+  durable automatic embedded-title queue. `active_title`/`active_path` name the
+  rewrite the worker is on and `files` lists up to 20 pending files in claim
+  order, each `{file_id,media_id,title,year?,kind?,relative_path}`; `pending`
+  stays the exact total, so a UI can report the listed remainder. `stoppable` on
+  the plan reports
   whether the owner can stop it while it runs (queued plans and running track
   cleanups or permanent deletions).
 - `GET/PUT /api/v1/organization/title-queue` reads or sets the automatic

@@ -1075,3 +1075,52 @@ it("shows and controls the live automatic title queue in the jobs view", async (
     await within(card).findByText("0 title updates waiting · queue paused"),
   ).toBeVisible();
 });
+
+it("names the active title rewrite and lists the queued files", async () => {
+  const queue = {
+    paused: false,
+    pending: 5,
+    active_plan_id: "update-42",
+    active_title: "First feature",
+    active_path: "Movies/First/First feature.mkv",
+    files: [
+      {
+        file_id: 41,
+        media_id: 1,
+        title: "First feature",
+        year: 1999,
+        kind: "movie",
+        relative_path: "Movies/First/First feature.mkv",
+      },
+      {
+        file_id: 42,
+        media_id: 2,
+        title: "Second feature",
+        kind: "movie",
+        relative_path: "Movies/Second/Second feature.mkv",
+      },
+    ],
+  };
+  setup((url) => {
+    if (url.endsWith("/organization/title-queue")) return Response.json(queue);
+  });
+  mount("/organization?view=jobs");
+  const card = await screen.findByRole("region", {
+    name: "Automatic title updates",
+  });
+  expect(within(card).getByText(/Rewriting: First feature/)).toBeVisible();
+  // The active path and the first queued file both name the same path.
+  expect(
+    within(card).getAllByText(/Movies\/First\/First feature\.mkv/),
+  ).toHaveLength(2);
+  expect(within(card).getByText(/First feature \(1999\)/)).toBeVisible();
+  expect(
+    within(card).getByText(
+      /Second feature — Movies\/Second\/Second feature\.mkv/,
+    ),
+  ).toBeVisible();
+  expect(within(card).getByText("and 3 more older files")).toBeVisible();
+  expect(
+    within(card).getByRole("link", { name: "Live monitor" }),
+  ).toHaveAttribute("href", "/jobs/update-42");
+});

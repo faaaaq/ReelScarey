@@ -34,10 +34,22 @@ export type ActivePlan = {
   stoppable?: boolean;
 };
 
+export type TitleQueueFile = {
+  file_id: number;
+  media_id: number;
+  title: string;
+  year?: number;
+  kind?: string;
+  relative_path: string;
+};
+
 export type TitleQueue = {
   paused: boolean;
   pending: number;
   active_plan_id?: string;
+  active_title?: string;
+  active_path?: string;
+  files?: TitleQueueFile[];
   message?: string;
 };
 
@@ -95,6 +107,16 @@ export function activePlanStoppable(plan: ActivePlan) {
 export function titleQueueSummary(queue: TitleQueue) {
   const items = `${queue.pending} title update${queue.pending === 1 ? "" : "s"}`;
   return queue.paused ? `${items} waiting · queue paused` : `${items} waiting`;
+}
+
+/** The collapsed pill names the work itself when it can: the rewrite in
+ * progress, or the single file still waiting. Several pending files keep the
+ * count so the pill stays short. */
+export function titleQueueLabel(queue: TitleQueue) {
+  if (queue.active_title) return `Rewriting ${queue.active_title}`;
+  if (queue.pending === 1 && queue.files?.length === 1)
+    return `Title update for ${queue.files[0].title} waiting`;
+  return titleQueueSummary(queue);
 }
 
 /** The destination and label for the banner link when no saved plan is shown.
@@ -220,7 +242,7 @@ export function MediaWorkBanner() {
     <aside
       className={expanded ? "rs-work-banner" : "rs-work-banner rs-collapsed"}
       role="status"
-      aria-label={plan ? `${label}: ${detail}` : titleQueueSummary(queue!)}
+      aria-label={plan ? `${label}: ${detail}` : titleQueueLabel(queue!)}
     >
       <Loader2 size={14} className="rs-work-spinner" aria-hidden="true" />
       {expanded && plan && (
@@ -313,7 +335,7 @@ export function MediaWorkBanner() {
           <span className="rs-work-label">{label}</span>
         ) : (
           queue && (
-            <span className="rs-work-label">{titleQueueSummary(queue)}</span>
+            <span className="rs-work-label">{titleQueueLabel(queue)}</span>
           )
         ))}
       {error && (

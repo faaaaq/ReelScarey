@@ -15,7 +15,29 @@ type TitleQueueStatus struct {
 	Pending  int64  `json:"pending"`
 	ActiveID string `json:"active_plan_id,omitempty"`
 	Message  string `json:"message,omitempty"`
+	// ActiveTitle and ActivePath name the file the queued/running rewrite is on,
+	// read from the plan snapshot so the owner can see what is being changed.
+	ActiveTitle string `json:"active_title,omitempty"`
+	ActivePath  string `json:"active_path,omitempty"`
+	// Files is a bounded preview of the pending files in claim order. Pending
+	// may be larger; the caller reports the remainder without listing it.
+	Files []TitleQueueFile `json:"files,omitempty"`
 }
+
+// TitleQueueFile is one registered file waiting for an automatic embedded-title
+// update, named from the shared catalog so the owner can recognize it.
+type TitleQueueFile struct {
+	FileID       int64  `json:"file_id"`
+	MediaID      int64  `json:"media_id"`
+	Title        string `json:"title"`
+	Year         *int   `json:"year,omitempty"`
+	Kind         string `json:"kind,omitempty"`
+	RelativePath string `json:"relative_path"`
+}
+
+// titleQueuePreviewLimit bounds how many pending files the status names. The
+// total count stays exact; the rest is reported as a remainder.
+const titleQueuePreviewLimit = 20
 
 // titleUpdatesPaused reports the durable pause flag. A missing row (an older
 // database) reads as running.
@@ -39,7 +61,8 @@ func (s *Service) TitleQueue(ctx context.Context) (TitleQueueStatus, error) {
 		return out, e
 	}
 	var id, message string
-	e = s.db.QueryRowContext(ctx, `SELECT id,message FROM organization_plans WHERE state IN ('queued','running') AND json_extract(snapshot,'$.replacement.automatic_title')=1 ORDER BY CASE WHEN state='running' THEN 0 ELSE 1 END,id LIMIT 1`).Scan(&id, &message)
+	var activeTitle, activePath sql.NullString
+	e = s.db.QueryRowContext(ctx, `SELECT id,message,json_extract(snapshot,'$.replacement.title'),json_extract(snapshot,'$.replacement.before.path') FROM organization_plans WHERE state IN ('queued','running') AND json_extract(snapshot,'$.replacement.automatic_title')=1 ORDER BY CASE WHEN state='running' THEN 0 ELSE 1 END,id LIMIT 1`).Scan(&id, &message, &activeTitle, &activePath)
 	switch {
 	case errors.Is(e, sql.ErrNoRows):
 	case e != nil:
@@ -47,8 +70,42 @@ func (s *Service) TitleQueue(ctx context.Context) (TitleQueueStatus, error) {
 	default:
 		out.ActiveID = id
 		out.Message = message
+		out.ActiveTitle = activeTitle.String
+		out.ActivePath = activePath.String
+	}
+	if out.Files, e = s.titleQueueFiles(ctx); e != nil {
+		return out, e
 	}
 	return out, nil
+}
+
+// titleQueueFiles lists the next files the worker would claim. A registered
+// file with no catalog row is skipped here but still counted by Pending, so the
+// totals stay honest; the listing is capped at titleQueuePreviewLimit.
+func (s *Service) titleQueueFiles(ctx context.Context) ([]TitleQueueFile, error) {
+	rows, e := s.db.QueryContext(ctx, `SELECT f.id,m.id,m.title,m.year,m.kind,f.relative_path
+		FROM video_title_updates v
+		JOIN media_files f ON f.id=v.media_file_id
+		JOIN media_items m ON m.id=COALESCE(f.movie_id,f.series_id)
+		ORDER BY v.next_attempt,v.media_file_id LIMIT ?`, titleQueuePreviewLimit)
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	var files []TitleQueueFile
+	for rows.Next() {
+		var file TitleQueueFile
+		var year sql.NullInt64
+		if e = rows.Scan(&file.FileID, &file.MediaID, &file.Title, &year, &file.Kind, &file.RelativePath); e != nil {
+			return nil, e
+		}
+		if year.Valid {
+			v := int(year.Int64)
+			file.Year = &v
+		}
+		files = append(files, file)
+	}
+	return files, rows.Err()
 }
 
 // SetTitleQueuePaused pauses or resumes the automatic title queue. The pending

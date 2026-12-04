@@ -1321,11 +1321,6 @@ function Reorganize({
           Progress and stop controls stay available when you leave this page.
           Stopping finishes the current file safely.
         </p>
-        <details className="organization-new-task">
-          <summary>Start a track cleanup</summary>
-          <TrackCleanup kind="subtitles" />
-          <TrackCleanup kind="audio" />
-        </details>
         {titleQueue.data &&
           (titleQueue.data.pending > 0 || titleQueue.data.paused) && (
             <div
@@ -1337,6 +1332,37 @@ function Reorganize({
               <p>{titleQueueSummary(titleQueue.data)}</p>
               {titleQueue.data.message && (
                 <p className="rs-muted">{titleQueue.data.message}</p>
+              )}
+              {titleQueue.data.active_title && (
+                <p>
+                  Rewriting: {titleQueue.data.active_title}
+                  {titleQueue.data.active_path && (
+                    <span className="rs-muted">
+                      {" "}
+                      — {titleQueue.data.active_path}
+                    </span>
+                  )}
+                </p>
+              )}
+              {titleQueue.data.files && titleQueue.data.files.length > 0 && (
+                <>
+                  <ul className="rs-stack rs-small">
+                    {titleQueue.data.files.map((file) => (
+                      <li key={file.file_id}>
+                        {file.title}
+                        {file.year != null ? ` (${file.year})` : ""} —{" "}
+                        {file.relative_path}
+                      </li>
+                    ))}
+                  </ul>
+                  {titleQueue.data.pending > titleQueue.data.files.length && (
+                    <p className="rs-muted">
+                      and{" "}
+                      {titleQueue.data.pending - titleQueue.data.files.length}{" "}
+                      more older files
+                    </p>
+                  )}
+                </>
               )}
               <div className="rs-row">
                 <Button
@@ -1409,6 +1435,11 @@ function Reorganize({
               )}
             </div>
           )}
+        <details className="organization-new-task">
+          <summary>Start a track cleanup</summary>
+          <TrackCleanup kind="subtitles" />
+          <TrackCleanup kind="audio" />
+        </details>
         {mediaID && (
           <div>
             <h2>Remove this title</h2>

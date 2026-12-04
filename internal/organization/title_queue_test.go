@@ -2,6 +2,7 @@ package organization
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"testing"
 )
@@ -69,5 +70,61 @@ func TestTitleQueuePauseBlocksClaimingAndDiscardEmptiesIt(t *testing.T) {
 	var completed int
 	if err = f.db.QueryRow(`SELECT COUNT(*) FROM organization_plans WHERE state='completed'`).Scan(&completed); err != nil || completed != 1 {
 		t.Fatalf("completed title update: %d err=%v", completed, err)
+	}
+}
+
+// The queue status names the files waiting in claim order, caps that preview
+// while keeping the exact count, omits a missing catalog year, and names the
+// file the active rewrite is changing.
+func TestTitleQueueNamesPendingAndActiveWork(t *testing.T) {
+	ctx := context.Background()
+	f := newReviewFixture(t)
+	for id := 1; id <= 22; id++ {
+		f.movie(t, id, fmt.Sprintf("Movies/Review %02d/%02d.mkv", id, id), []byte(fmt.Sprintf("body-%d", id)))
+	}
+	// A title refresh resets the queue row's attempt, so name the catalog entry
+	// first and then set the durable order the worker will claim.
+	if _, err := f.db.Exec(`UPDATE media_items SET title='Untitled Feature',year=NULL WHERE id=22`); err != nil {
+		t.Fatal(err)
+	}
+	for id := 1; id <= 22; id++ {
+		if _, err := f.db.Exec(`UPDATE video_title_updates SET next_attempt=? WHERE media_file_id=?`, 1000-id, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	q, err := f.s.TitleQueue(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if q.Pending != 22 {
+		t.Fatalf("pending = %d, want 22", q.Pending)
+	}
+	if len(q.Files) != titleQueuePreviewLimit {
+		t.Fatalf("files = %d, want the bounded %d", len(q.Files), titleQueuePreviewLimit)
+	}
+	first := q.Files[0]
+	if first.FileID != 22 || first.MediaID != 22 || first.Title != "Untitled Feature" || first.Kind != "movie" || first.RelativePath != "Movies/Review 22/22.mkv" {
+		t.Fatalf("first pending file = %+v", first)
+	}
+	if first.Year != nil {
+		t.Fatalf("NULL catalog year reported as %d", *first.Year)
+	}
+	if q.Files[19].FileID != 3 {
+		t.Fatalf("bounded preview ended on file %d, want 3", q.Files[19].FileID)
+	}
+	if q.Files[1].Year == nil || *q.Files[1].Year != 2020 {
+		t.Fatalf("known catalog year = %v, want 2020", q.Files[1].Year)
+	}
+
+	snapshot := `{"replacement":{"automatic_title":true,"title":"Untitled Feature","before":{"path":"Movies/Review 22/22.mkv"}}}`
+	if _, err = f.db.Exec(`INSERT INTO organization_plans(id,state,snapshot,created_at,updated_at) VALUES('active-title','running',?,1,1)`, snapshot); err != nil {
+		t.Fatal(err)
+	}
+	if q, err = f.s.TitleQueue(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if q.ActiveID != "active-title" || q.ActiveTitle != "Untitled Feature" || q.ActivePath != "Movies/Review 22/22.mkv" {
+		t.Fatalf("active work = %+v", q)
 	}
 }
