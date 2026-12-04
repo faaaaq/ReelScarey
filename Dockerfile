@@ -20,10 +20,12 @@ COPY cmd/ ./cmd/
 COPY internal/ ./internal/
 COPY web/embed.go ./web/embed.go
 COPY --from=frontend /src/web/dist ./web/dist
-# The default keeps the historic behaviour for local and manual builds. The
-# release workflow passes RUN_GO_TESTS=0 because the application checks already
-# ran the Go suite natively and the release candidate is smoke-tested; running
-# it again under QEMU emulation is the single most expensive build step.
+# The HTTP route test reads the client's route table, so the builder stage needs
+# that one source file; the rest of web/src stays out of the image.
+COPY web/src/App.tsx ./web/src/App.tsx
+# The release workflow passes RUN_GO_TESTS=1: the image re-runs the Go suite and
+# vet before publishing. Local builds may set it to 0 after running the same
+# checks natively.
 ARG RUN_GO_TESTS=1
 RUN --mount=type=cache,target=/root/.cache/go-build \
     if [ "$RUN_GO_TESTS" = "1" ]; then go test ./... && go vet ./...; fi
