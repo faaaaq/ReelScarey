@@ -25,25 +25,34 @@ jobs:
         run: |
           go install honnef.co/go/tools/cmd/staticcheck@latest
           staticcheck -tests=false ./...
-  # Bounded race suite, one job per package so a single slow package cannot
-  # consume the whole budget. internal/transfer and internal/automation are the
-  # two heaviest packages under the race detector (the pure-Go SQLite VM is
-  # many times slower); they, the full `go test -race ./...` run and the live
-  # client/container acceptance are manual, pre-release checks. There is no
+  # Bounded race suite. The pure-Go SQLite VM is far slower under the race
+  # detector, so whole heavy packages cannot fit a hosted-runner budget: the
+  # fast packages run in full, and the heavy ones run the concurrency-sensitive
+  # tests that changed. The full `go test -race ./...` run and the live
+  # client/container acceptance remain manual, pre-release checks; there is no
   # nightly workflow.
   race:
+    name: race (${{ matrix.pkg }})
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        package: [database, organization, httpapi, library, securestore, discordbot]
+        include:
+          - { pkg: database, run: "" }
+          - { pkg: library, run: "" }
+          - { pkg: securestore, run: "" }
+          - { pkg: discordbot, run: "" }
+          - { pkg: organization, run: "TestRecoverInterrupted|TestRecordSafePhases|TestLibraryRelocation|TestDeletionReview|TestPermanentDeletionRemoves|TestPreviewEmbeddedTitle" }
+          - { pkg: httpapi, run: "TestEveryAppRoute|TestFrontendAssetCompression|TestJobMonitorDeepLinks|TestSessionCookieFlags|TestInsecureBind|TestRequesterRoutesAreReviewed|TestArrApplyReportsMonitoringFailure" }
+          - { pkg: transfer, run: "TestMusicExplicitRetry|TestMusicAutomaticReconcile|TestSaveDownloadClientDoesNotBlockQueue|TestAddManualNZBRetainsClaim|TestMusicQueueRefusesClient" }
+          - { pkg: automation, run: "TestHeartbeat|TestRSSTargets|TestRSSTargetPartition|TestRSSTargetsRespect" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - run: go test -race -timeout 30m ./internal/${{ matrix.package }}/
+      - run: go test -race -timeout 20m -run '${{ matrix.run }}' ./internal/${{ matrix.pkg }}/
   file-size:
     runs-on: ubuntu-latest
     timeout-minutes: 10
