@@ -152,7 +152,7 @@ var dualAudioLabel = regexp.MustCompile(`(?i)(?:\bdual[\s._-]*audio\b|\[dual\])`
 // bare "Dual Audio" claim ambiguous. The rule's own exclusion lines cover the
 // languages in the seeded default; this list keeps the structural proof honest
 // even when an owner supplies a custom rule without exclusions.
-var nonEnglishLanguage = regexp.MustCompile(`(?i)\b(?:japanese|jpn|jp|hindi|hin|french|fra|fre|spanish|spa|esp|portuguese|portugu[eê]s|pob|german|ger|deu|italian|ita|korean|kor|chinese|mandarin|cantonese|chi|zho|zh|russian|rus|arabic|ara)\b`)
+var nonEnglishLanguage = regexp.MustCompile(`(?i)\b(?:hindi|hin|french|fra|fre|spanish|spa|esp|portuguese|portugu[eê]s|pob|german|ger|deu|italian|ita|korean|kor|chinese|mandarin|cantonese|chi|zho|zh|russian|rus|arabic|ara)\b`)
 
 // DualAudioEvidence reports whether the title carries an explicit dual-audio
 // label without naming a non-English language. The seeded rule already treats

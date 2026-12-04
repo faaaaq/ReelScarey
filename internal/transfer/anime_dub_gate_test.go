@@ -53,8 +53,6 @@ func TestAnimeDubRequirementGatesUnsnapshottedQueues(t *testing.T) {
 	}
 	defer tx.Rollback()
 	reject := []string{
-		"Show - 01 - Dual Audio JPN",
-		"Show - 01 - Dual Audio - Japanese",
 		"Show - 01 [Japanese] [English Subs]",
 		"[SubsPlease] Show - 01 [1080p] [Eng Sub]",
 		"Show - 01 [1080p]",
@@ -71,6 +69,8 @@ func TestAnimeDubRequirementGatesUnsnapshottedQueues(t *testing.T) {
 		"Show - 01 [English Dub] [1080p]",
 		"Show - 01 [Eng Dub]",
 		"Show - 01 - Dual Audio",
+		"Show - 01 - Dual Audio JPN",
+		"Show - 01 - Dual Audio - Japanese",
 		"Show - 01 - Dual Audio ENG/JPN",
 		"Show - 01 - Dual Audio JPN/ENG",
 		"Show - 01 FuniDub",

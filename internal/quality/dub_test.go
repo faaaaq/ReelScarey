@@ -72,6 +72,8 @@ func TestDefaultDubRuleQualifies(t *testing.T) {
 		// Explicit dual-audio labels prove English audio unless a
 		// non-English language is named (see the rejections below).
 		"Show Y S01E01 - Dual Audio",
+		"Show Y S01E01 - Dual Audio - Japanese",
+		"Show S01E01 - Dual Audio JPN",
 		"Show Y S01E01 - Dual Audio Eng Sub",
 		"[Judas] Show - 06 [1080p][HEVC x265 10bit][Dual-Audio][Multi-Subs]",
 		"Show - 01 [Dual] [1080p]",
@@ -81,9 +83,8 @@ func TestDefaultDubRuleQualifies(t *testing.T) {
 		}
 	}
 	for _, title := range []string{
-		// A dual label that names a non-English language never qualifies.
-		"Show Y S01E01 - Dual Audio - Japanese",
-		"Show S01E01 - Dual Audio JPN",
+		// A dual label that names a non-English language (other than the
+		// implicit Japanese partner) never qualifies.
 		"Show S01E01 - Dual Audio Hindi",
 		"Show - 01 Multi Audio",
 		// Subtitles alone are never English audio.
@@ -133,14 +134,14 @@ func TestDefaultDubRuleQualifies(t *testing.T) {
 		"Show - 01 [Dual] [1080p]",
 		"Show - 01 [Dual] [English]",
 		"Show - 01 Dual Audio Eng Sub",
+		"Dual Audio JPN",
+		"Dual Audio - Japanese",
 	} {
 		if !DualAudioEvidence(title) {
 			t.Fatal("expected dual-audio evidence", title)
 		}
 	}
 	for _, title := range []string{
-		"Dual Audio JPN",
-		"Dual Audio - Japanese",
 		"Dual Audio Hindi",
 		"Dual Audio French",
 		"Show - 01 [1080p]",
