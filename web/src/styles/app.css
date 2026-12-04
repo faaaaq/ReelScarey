@@ -2256,6 +2256,27 @@ html[data-theme="light"] .rs-label.is-disabled {
 .rs-work-banner .rs-work-link:hover {
   color: var(--rs-link-hover);
 }
+.rs-work-banner .rs-work-toggle {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin-left: -2px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--rs-text-muted);
+}
+.rs-work-banner .rs-work-toggle:hover {
+  color: var(--rs-text-strong);
+  background: var(--rs-hover);
+}
+.rs-work-banner .rs-work-toggle:focus-visible {
+  outline: 2px solid var(--rs-link);
+  outline-offset: 2px;
+}
 @keyframes rs-work-spin {
   to {
     transform: rotate(360deg);
@@ -2292,6 +2313,29 @@ html[data-theme="light"] .rs-label.is-disabled {
   padding-top: 0.5rem;
 }
 .rs-work-link {
+  margin-left: auto;
+}
+
+/* Collapsed state: a light single-line pill with the spinner, short label,
+   link and expand control. The expanded layout above keeps every action. */
+.rs-work-banner.rs-collapsed {
+  width: auto;
+  max-width: min(92vw, 480px);
+  flex-wrap: nowrap;
+  padding: 5px 8px 5px 12px;
+  border-radius: 999px;
+  overflow: visible;
+  max-height: none;
+}
+.rs-work-banner.rs-collapsed .rs-work-label {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 52vw;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rs-work-banner.rs-collapsed .rs-work-link {
   margin-left: auto;
 }
 

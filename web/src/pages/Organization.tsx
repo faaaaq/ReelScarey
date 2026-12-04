@@ -3,11 +3,15 @@ import {
   type CleanupSkipReport,
 } from "../components/CleanupSkipDetails";
 import { BatchProgress, type WorkProgress } from "../components/BatchProgress";
+import {
+  titleQueueSummary,
+  type TitleQueue,
+} from "../components/MediaWorkBanner";
 import { TrackCleanup } from "./TrackCleanup";
 import { ConfirmDialog, PageBody } from "../ui";
 import { useEffect, useRef, useState } from "react";
 import { Button, TextField } from "@radix-ui/themes";
-import { FolderSearch } from "lucide-react";
+import { FolderSearch, Pause, Play } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, messageFor } from "../api";
 import { FolderPicker } from "../components/FolderPicker";
@@ -444,6 +448,28 @@ function Reorganize({
     !history.data?.items.some((item) => item.id === linkedPlan.data?.id)
       ? [linkedPlan.data, ...(history.data?.items ?? [])]
       : history.data?.items;
+  // The jobs section (also shown for a title-scoped view) carries the live
+  // automatic title queue, so the cross-page "Open organization" link lands on
+  // real state instead of saved plans only.
+  const titleQueue = useLiveResource<TitleQueue>(
+    view === "jobs" || mediaID ? "/organization/title-queue" : null,
+    2000,
+  );
+  const [queueBusy, setQueueBusy] = useState(false),
+    [queueError, setQueueError] = useState("");
+  async function runTitleQueue(action: () => Promise<unknown>) {
+    if (queueBusy) return;
+    setQueueBusy(true);
+    setQueueError("");
+    try {
+      await action();
+      titleQueue.reload();
+    } catch (e) {
+      setQueueError(messageFor(e));
+    } finally {
+      setQueueBusy(false);
+    }
+  }
   const [versionsFile, setVersionsFile] = useState<number>();
   const versions = useResource<{ items: Plan[] }>(
     versionsFile
@@ -1300,6 +1326,89 @@ function Reorganize({
           <TrackCleanup kind="subtitles" />
           <TrackCleanup kind="audio" />
         </details>
+        {titleQueue.data &&
+          (titleQueue.data.pending > 0 || titleQueue.data.paused) && (
+            <div
+              className="rs-card rs-stack"
+              role="region"
+              aria-label="Automatic title updates"
+            >
+              <h3>Automatic title updates</h3>
+              <p>{titleQueueSummary(titleQueue.data)}</p>
+              {titleQueue.data.message && (
+                <p className="rs-muted">{titleQueue.data.message}</p>
+              )}
+              <div className="rs-row">
+                <Button
+                  size="1"
+                  variant="soft"
+                  color="gray"
+                  disabled={queueBusy}
+                  aria-label={
+                    titleQueue.data.paused
+                      ? "Resume title updates"
+                      : "Pause title updates"
+                  }
+                  onClick={() =>
+                    void runTitleQueue(() =>
+                      api("/organization/title-queue", {
+                        method: "PUT",
+                        body: JSON.stringify({
+                          paused: !titleQueue.data?.paused,
+                        }),
+                      }),
+                    )
+                  }
+                >
+                  {titleQueue.data.paused ? (
+                    <Play size={11} aria-hidden="true" />
+                  ) : (
+                    <Pause size={11} aria-hidden="true" />
+                  )}
+                  {titleQueue.data.paused ? "Resume" : "Pause"}
+                </Button>
+                {titleQueue.data.pending > 0 && (
+                  <ConfirmDialog
+                    title="Stop the title-update batch?"
+                    description={`${titleQueueSummary(titleQueue.data)} will be dropped from the queue. No media files are changed; a title update already running finishes safely.`}
+                    confirmLabel="Stop batch"
+                    cancelLabel="Keep waiting"
+                    color="orange"
+                    onConfirm={() =>
+                      runTitleQueue(() =>
+                        api("/organization/title-queue/discard", {
+                          method: "POST",
+                          body: "{}",
+                        }),
+                      )
+                    }
+                    trigger={
+                      <Button
+                        size="1"
+                        variant="soft"
+                        color="gray"
+                        disabled={queueBusy}
+                      >
+                        Stop batch
+                      </Button>
+                    }
+                  />
+                )}
+                {titleQueue.data.active_plan_id && (
+                  <Link
+                    to={`/jobs/${encodeURIComponent(titleQueue.data.active_plan_id)}`}
+                  >
+                    Live monitor
+                  </Link>
+                )}
+              </div>
+              {queueError && (
+                <p className="rs-form-error" role="alert">
+                  {queueError}
+                </p>
+              )}
+            </div>
+          )}
         {mediaID && (
           <div>
             <h2>Remove this title</h2>

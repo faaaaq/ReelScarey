@@ -1009,3 +1009,69 @@ it("opens a linked retry even when it is older than the recent job list", async 
     screen.queryByText("No organization jobs yet."),
   ).not.toBeInTheDocument();
 });
+
+it("shows and controls the live automatic title queue in the jobs view", async () => {
+  let queue = {
+    paused: false,
+    pending: 3,
+    active_plan_id: "update-42",
+    message: "Preparing the next title update.",
+  };
+  const { fetch } = setup((url, options) => {
+    if (
+      url.endsWith("/organization/title-queue") &&
+      options?.method === "PUT"
+    ) {
+      queue = { ...queue, paused: JSON.parse(String(options.body)).paused };
+      return Response.json(queue);
+    }
+    if (url.endsWith("/organization/title-queue/discard")) {
+      queue = { ...queue, paused: true, pending: 0 };
+      return Response.json(queue);
+    }
+    if (url.endsWith("/organization/title-queue")) return Response.json(queue);
+  });
+  mount("/organization?view=jobs");
+  const card = await screen.findByRole("region", {
+    name: "Automatic title updates",
+  });
+  expect(within(card).getByText("3 title updates waiting")).toBeVisible();
+  expect(
+    within(card).getByText("Preparing the next title update."),
+  ).toBeVisible();
+  expect(
+    within(card).getByRole("link", { name: "Live monitor" }),
+  ).toHaveAttribute("href", "/jobs/update-42");
+  await userEvent.click(
+    within(card).getByRole("button", { name: "Pause title updates" }),
+  );
+  await waitFor(() =>
+    expect(fetch).toHaveBeenCalledWith(
+      "/api/v1/organization/title-queue",
+      expect.objectContaining({
+        method: "PUT",
+        body: JSON.stringify({ paused: true }),
+      }),
+    ),
+  );
+  expect(
+    await within(card).findByText("3 title updates waiting · queue paused"),
+  ).toBeVisible();
+  await userEvent.click(
+    within(card).getByRole("button", { name: "Stop batch" }),
+  );
+  const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).getByText(/No media files are changed/)).toBeVisible();
+  await userEvent.click(
+    within(dialog).getByRole("button", { name: "Stop batch" }),
+  );
+  await waitFor(() =>
+    expect(fetch).toHaveBeenCalledWith(
+      "/api/v1/organization/title-queue/discard",
+      expect.objectContaining({ method: "POST" }),
+    ),
+  );
+  expect(
+    await within(card).findByText("0 title updates waiting · queue paused"),
+  ).toBeVisible();
+});

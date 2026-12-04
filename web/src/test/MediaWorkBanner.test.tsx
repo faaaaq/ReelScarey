@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Theme } from "@radix-ui/themes";
 import { MemoryRouter } from "react-router-dom";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   MediaWorkBanner,
   activePlanDetail,
@@ -20,6 +20,10 @@ function mount() {
 }
 
 describe("media work banner", () => {
+  beforeEach(() => {
+    sessionStorage.clear();
+  });
+
   it("names the running job and stops it through the reviewed cancel route", async () => {
     const user = userEvent.setup();
     const calls: string[] = [];
@@ -53,6 +57,11 @@ describe("media work banner", () => {
     vi.stubGlobal("fetch", fetch);
     setCSRFToken("test-csrf");
     mount();
+    expect(await screen.findByText("Removing media tracks")).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Stop Removing media tracks" }),
+    ).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Show details" }));
     expect(
       await screen.findByText(
         "Removing media tracks · 2 of 5 videos · 3 tracks removed · 1 unresolved skip",
@@ -132,6 +141,7 @@ describe("media work banner", () => {
     setCSRFToken("test-csrf");
     mount();
     expect(await screen.findByText("4 title updates waiting")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Show details" }));
     await user.click(
       screen.getByRole("button", { name: "Pause title updates" }),
     );
@@ -185,12 +195,89 @@ describe("media work banner", () => {
     expect(
       await screen.findByText("0 title updates waiting · queue paused"),
     ).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Show details" }));
     await user.click(
       screen.getByRole("button", { name: "Resume title updates" }),
     );
     await waitFor(() =>
       expect(calls).toEqual([JSON.stringify({ paused: false })]),
     );
+  });
+
+  it("starts as a collapsed pill and remembers expansion for the session", async () => {
+    const user = userEvent.setup();
+    const fetch = vi.fn(async (url: string) => {
+      if (url.endsWith("/organization/active"))
+        return Response.json({
+          active: false,
+          title_queue: { paused: false, pending: 2 },
+        });
+      return undefined as unknown as Response;
+    });
+    vi.stubGlobal("fetch", fetch);
+    const first = render(
+      <Theme>
+        <MemoryRouter>
+          <MediaWorkBanner />
+        </MemoryRouter>
+      </Theme>,
+    );
+    expect(await screen.findByText("2 title updates waiting")).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Pause title updates" }),
+    ).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Show details" }));
+    expect(
+      screen.getByRole("button", { name: "Pause title updates" }),
+    ).toBeVisible();
+    expect(sessionStorage.getItem("rs-work-banner-expanded")).toBe("1");
+    first.unmount();
+    render(
+      <Theme>
+        <MemoryRouter>
+          <MediaWorkBanner />
+        </MemoryRouter>
+      </Theme>,
+    );
+    expect(
+      await screen.findByRole("button", { name: "Hide details" }),
+    ).toBeVisible();
+  });
+
+  it("links a claimed title update to its live monitor", async () => {
+    const fetch = vi.fn(async (url: string) => {
+      if (url.endsWith("/organization/active"))
+        return Response.json({
+          active: false,
+          title_queue: {
+            paused: false,
+            pending: 2,
+            active_plan_id: "update-9",
+          },
+        });
+      return undefined as unknown as Response;
+    });
+    vi.stubGlobal("fetch", fetch);
+    mount();
+    expect(
+      await screen.findByRole("link", { name: "View job" }),
+    ).toHaveAttribute("href", "/jobs/update-9");
+  });
+
+  it("links a wait-only queue to the organization jobs view", async () => {
+    const fetch = vi.fn(async (url: string) => {
+      if (url.endsWith("/organization/active"))
+        return Response.json({
+          active: false,
+          title_queue: { paused: false, pending: 3 },
+        });
+      return undefined as unknown as Response;
+    });
+    vi.stubGlobal("fetch", fetch);
+    mount();
+    expect(
+      await screen.findByRole("link", { name: "Open organization" }),
+    ).toHaveAttribute("href", "/organization?view=jobs");
   });
 });
 

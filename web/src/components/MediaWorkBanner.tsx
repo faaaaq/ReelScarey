@@ -1,8 +1,15 @@
 import { BatchProgress, type WorkProgress } from "./BatchProgress";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "@radix-ui/themes";
-import { Loader2, Pause, Play, Square } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronUp,
+  Loader2,
+  Pause,
+  Play,
+  Square,
+} from "lucide-react";
 import { api } from "../api";
 import { ConfirmDialog } from "../ui";
 import { useLiveResource } from "../useLiveResource";
@@ -85,9 +92,39 @@ export function activePlanStoppable(plan: ActivePlan) {
   );
 }
 
-function titleQueueSummary(queue: TitleQueue) {
+export function titleQueueSummary(queue: TitleQueue) {
   const items = `${queue.pending} title update${queue.pending === 1 ? "" : "s"}`;
   return queue.paused ? `${items} waiting · queue paused` : `${items} waiting`;
+}
+
+/** The destination and label for the banner link when no saved plan is shown.
+ * A claimed title update has its own live monitor; otherwise the organization
+ * jobs view carries the live queue status. */
+export function queueLink(queue: TitleQueue) {
+  return queue.active_plan_id
+    ? {
+        to: `/jobs/${encodeURIComponent(queue.active_plan_id)}`,
+        label: "View job",
+      }
+    : { to: "/organization?view=jobs", label: "Open organization" };
+}
+
+const expandedKey = "rs-work-banner-expanded";
+
+function readExpanded() {
+  try {
+    return sessionStorage.getItem(expandedKey) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function storeExpanded(expanded: boolean) {
+  try {
+    sessionStorage.setItem(expandedKey, expanded ? "1" : "0");
+  } catch {
+    // Ignore unavailable session storage; the banner still toggles in memory.
+  }
 }
 
 /**
@@ -95,21 +132,29 @@ function titleQueueSummary(queue: TitleQueue) {
  * non-conflicting reviewed plan at once and holds the media read gate while it
  * works, so every page shows what is running and how far along it is. The link
  * opens the live monitor for the job this indicator describes. The automatic
- * title queue is shown
- * here too: it can be paused (stops claiming new files) or stopped outright
- * (drops the pending work without changing any media). The state lives in the
- * saved plan and the durable queue, so navigation and reloads never lose it.
- * Transient polling failures stay silent, like the other cross-page badges.
+ * title queue is shown here too: it can be paused (stops claiming new files) or
+ * stopped outright (drops the pending work without changing any media). The
+ * state lives in the saved plan and the durable queue, so navigation and
+ * reloads never lose it. Transient polling failures stay silent, like the other
+ * cross-page badges.
+ *
+ * The indicator collapses to a single-line pill by default so it does not cover
+ * page controls; the owner's choice is remembered for the browser session and
+ * an error always expands it so the message is visible.
  */
 export function MediaWorkBanner() {
   const active = useLiveResource<ActiveResponse>("/organization/active", 2000);
   const [stopping, setStopping] = useState("");
   const [queueBusy, setQueueBusy] = useState(false);
   const [error, setError] = useState("");
+  const [expanded, setExpanded] = useState(readExpanded);
   const data = active.data;
   const plans = data?.plans ?? (data?.plan ? [data.plan] : []);
   const queue = data?.title_queue;
   const plan = pickPlan(plans, queue);
+  useEffect(() => {
+    if (error) setExpanded(true);
+  }, [error]);
   if (!data || (!plan && !queue?.pending && !queue?.paused)) return null;
 
   // A queue with work is only worth a control when it is not just the file the
@@ -122,6 +167,21 @@ export function MediaWorkBanner() {
     : "";
   const detail = plan ? activePlanDetail(plan) : "";
   const stoppable = !!plan && activePlanStoppable(plan);
+  const link = plan
+    ? {
+        to: `/jobs/${encodeURIComponent(plan.id)}`,
+        label:
+          plans.length > 1 ? `View job (${plans.length} running)` : "View job",
+      }
+    : queue
+      ? queueLink(queue)
+      : { to: "/organization?view=jobs", label: "Open organization" };
+
+  function toggleExpanded() {
+    const next = !expanded;
+    setExpanded(next);
+    storeExpanded(next);
+  }
 
   async function run(action: () => Promise<unknown>) {
     setQueueBusy(true);
@@ -158,17 +218,17 @@ export function MediaWorkBanner() {
 
   return (
     <aside
-      className="rs-work-banner"
+      className={expanded ? "rs-work-banner" : "rs-work-banner rs-collapsed"}
       role="status"
       aria-label={plan ? `${label}: ${detail}` : titleQueueSummary(queue!)}
     >
       <Loader2 size={14} className="rs-work-spinner" aria-hidden="true" />
-      {plan && (
+      {expanded && plan && (
         <span className="rs-work-label">
           {label} · {detail}
         </span>
       )}
-      {plan && (
+      {expanded && plan && (
         <details className="rs-work-details">
           <summary>{plan.progress?.stage ?? "Progress details"}</summary>
           <BatchProgress
@@ -179,7 +239,7 @@ export function MediaWorkBanner() {
           />
         </details>
       )}
-      {stoppable && plan && (
+      {expanded && stoppable && plan && (
         <Button
           size="1"
           variant="soft"
@@ -192,7 +252,7 @@ export function MediaWorkBanner() {
           {stopping ? "Stopping…" : "Stop"}
         </Button>
       )}
-      {showQueue && queue && (
+      {expanded && showQueue && queue && (
         <>
           <span className="rs-work-label">{titleQueueSummary(queue)}</span>
           <Button
@@ -248,25 +308,35 @@ export function MediaWorkBanner() {
           )}
         </>
       )}
+      {!expanded &&
+        (plan ? (
+          <span className="rs-work-label">{label}</span>
+        ) : (
+          queue && (
+            <span className="rs-work-label">{titleQueueSummary(queue)}</span>
+          )
+        ))}
       {error && (
         <span className="rs-work-label" role="alert">
           {error}
         </span>
       )}
-      <Link
-        to={
-          plan
-            ? `/jobs/${encodeURIComponent(plan.id)}`
-            : "/organization?view=jobs"
-        }
-        className="rs-work-link"
-      >
-        {plan
-          ? plans.length > 1
-            ? `View job (${plans.length} running)`
-            : "View job"
-          : "Open organization"}
+      <Link to={link.to} className="rs-work-link">
+        {link.label}
       </Link>
+      <button
+        type="button"
+        className="rs-work-toggle"
+        aria-label={expanded ? "Hide details" : "Show details"}
+        aria-expanded={expanded}
+        onClick={toggleExpanded}
+      >
+        {expanded ? (
+          <ChevronDown size={14} aria-hidden="true" />
+        ) : (
+          <ChevronUp size={14} aria-hidden="true" />
+        )}
+      </button>
     </aside>
   );
 }
