@@ -28,7 +28,15 @@
 
 ## Publication and live deployment
 
-- Publication run and verified manifest digest: recorded after the Docker
-  Workflow completes.
-- Live Compose upgrade: pending unless the dedicated acceptance key is reachable
-  from the publishing terminal.
+Docker publication run `47274269500` passed the amd64 candidate build, release
+startup/backup/storage-recovery checks, the arm64 build, manifest assembly and
+the final-tag pulls. The verified multi-architecture manifest digest for
+`0.54.83`, `latest` and the release commit tag is
+`sha256:fadb63130c890f55fd7ca17747d316b0c6489061963992703911d52863000dd6`.
+
+The live Compose service has not been upgraded. SSH to `scareypit`
+(`192.168.10.46`) timed out from this environment, so the upgrade is recorded
+as pending rather than attempted. The standing instruction to move
+`/home/faaaaq/configs/reelscarey/compose.yml` to the versioned `0.54.83` tag
+after a backup still applies and needs a terminal where the acceptance key is
+accepted.
