@@ -1433,6 +1433,45 @@ export function setCSRFToken(value: string) {
   csrfToken = value;
 }
 
+/**
+ * Tells the app that the server rejected a request as unauthenticated. The
+ * shared `api()` wrapper calls this itself; raw fetch/XHR helpers must call it
+ * so they reach the same sign-in funnel as every other request.
+ */
+export function notifyUnauthorized(status: number, path = "") {
+  if (status !== 401 || path === "/auth/login" || path === "/auth/setup")
+    return;
+  window.dispatchEvent(new Event("reelscarey:unauthorized"));
+}
+
+/**
+ * Bumped after every successful non-GET request so read caches can be
+ * invalidated without importing the cache module here.
+ */
+let mutationVersion = 0;
+const mutationListeners = new Set<() => void>();
+
+export function apiMutationVersion() {
+  return mutationVersion;
+}
+
+/**
+ * Registers a callback that runs after any successful non-GET request.
+ * Returns an unsubscribe function.
+ */
+export function onApiMutation(listener: () => void) {
+  mutationListeners.add(listener);
+  return () => {
+    mutationListeners.delete(listener);
+  };
+}
+
+/** Shared success path for writes that bypass `api()` (e.g. XHR uploads). */
+function recordMutation() {
+  mutationVersion += 1;
+  for (const listener of mutationListeners) listener();
+}
+
 export class APIError extends Error {
   constructor(
     message: string,
@@ -1449,34 +1488,29 @@ export async function api<T>(
   path: string,
   options: RequestInit = {},
 ): Promise<T> {
+  const method = (options.method ?? "GET").toUpperCase();
   const response = await fetch(`/api/v1${path}`, {
     ...options,
     headers: {
       ...(options.body ? { "Content-Type": "application/json" } : {}),
       ...options.headers,
-      ...(options.method && options.method !== "GET" && csrfToken
-        ? { "X-CSRF-Token": csrfToken }
-        : {}),
+      ...(method !== "GET" && csrfToken ? { "X-CSRF-Token": csrfToken } : {}),
     },
     credentials: "same-origin",
     signal: options.signal ?? AbortSignal.timeout(30000),
   });
-  if (response.status === 204) return undefined as T;
   let body: {
     error?: { message?: string; code?: string; plan_id?: string };
   } | null = null;
-  try {
-    body = await response.json();
-  } catch {
-    body = null;
+  if (response.status !== 204) {
+    try {
+      body = await response.json();
+    } catch {
+      body = null;
+    }
   }
   if (!response.ok) {
-    if (
-      response.status === 401 &&
-      path !== "/auth/login" &&
-      path !== "/auth/setup"
-    )
-      window.dispatchEvent(new Event("reelscarey:unauthorized"));
+    notifyUnauthorized(response.status, path);
     throw new APIError(
       body?.error?.message ??
         `The request could not be completed (HTTP ${response.status}).`,
@@ -1485,6 +1519,8 @@ export async function api<T>(
       body?.error?.plan_id ?? "",
     );
   }
+  if (method !== "GET") recordMutation();
+  if (response.status === 204) return undefined as T;
   return body as T;
 }
 
@@ -1754,9 +1790,15 @@ export function uploadImportFile(opts: {
         body = null;
       }
       if (xhr.status >= 200 && xhr.status < 300) {
+        // An upload is a write even though it bypasses api(); cached reads
+        // must be invalidated on success, never on a failed upload.
+        recordMutation();
         resolve(body);
         return;
       }
+      // This upload bypasses api(), so it must report an expired session
+      // itself or the app never reaches the sign-in overlay.
+      notifyUnauthorized(xhr.status);
       reject(
         new APIError(
           body?.error?.message ??

@@ -228,3 +228,40 @@ func TestMusicSubmissionIsReservedBeforeClientAndSurvivesCancellation(t *testing
 		t.Fatal("retry submitted a duplicate", err, f.client.adds)
 	}
 }
+
+// A default client change between the initial check and the reservation must
+// refuse the music job instead of binding it to the client read before the
+// payload fetch.
+func TestMusicQueueRefusesClientDefaultChangeDuringFetch(t *testing.T) {
+	ctx := context.Background()
+	f := setupWorkflow(t)
+	albumID := musicTestAlbum(t, f)
+	musicTestCandidate(t, f, albumID, "release-1", time.Now().Unix()+600)
+	a := namedTorrent(t, f, "Music client A", "https://music-a.invalid", "music-a")
+	b := namedTorrent(t, f, "Music client B", "https://music-b.invalid", "music-b")
+	d, e := f.s.ClientDefaults(ctx)
+	if e != nil {
+		t.Fatal(e)
+	}
+	d.Torrent = a.ID
+	if _, e = f.s.SaveClientDefaults(ctx, d); e != nil {
+		t.Fatal(e)
+	}
+	f.indexer.beforeFetch = func() {
+		changed, e := f.s.ClientDefaults(ctx)
+		if e != nil {
+			t.Error(e)
+			return
+		}
+		changed.Torrent = b.ID
+		if _, e := f.s.SaveClientDefaults(ctx, changed); e != nil {
+			t.Error(e)
+		}
+	}
+	if _, e := f.s.QueueMusic(ctx, albumID, "release-1", "Music"); problemCode(e) != "revision_conflict" {
+		t.Fatal("the music job was queued after its default client changed mid-fetch", e)
+	}
+	if f.client.adds != 0 {
+		t.Fatal("a refused music selection reached the client", f.client.adds)
+	}
+}

@@ -3,11 +3,12 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useState,
   type ReactNode,
   type FormEvent,
 } from "react";
-import { Button, TextField } from "@radix-ui/themes";
+import { Button, Dialog, TextField } from "@radix-ui/themes";
 import { KeyRound, LogIn, ShieldCheck } from "lucide-react";
 import {
   api,
@@ -18,6 +19,7 @@ import {
   type Session,
 } from "./api";
 import { RequestState } from "./components";
+import { clearResourceCache } from "./useResource";
 import { useNavigate } from "react-router-dom";
 
 const AuthContext = createContext<{
@@ -86,12 +88,24 @@ export function AuthGate({ children }: { children: ReactNode }) {
   }, []);
   const signOut = useCallback(async () => {
     await api("/auth/logout", { method: "POST", body: "{}" });
+    // Cached reads belong to the account that just signed out; never hand
+    // them to the next session that mounts.
+    clearResourceCache();
     window.dispatchEvent(new Event("reelscarey:logout"));
     setCSRFToken("");
     setSession(undefined);
     setHadSession(false);
     setStatus({ authenticated: false, setup_required: false });
   }, []);
+  // One stable context value per session/sign-out identity instead of a new
+  // object on every render, which would re-render every consumer.
+  const authValue = useMemo<{
+    session: Session;
+    signOut: () => Promise<void>;
+  } | null>(() => {
+    const current = status?.session ?? session;
+    return current ? { session: current, signOut } : null;
+  }, [status?.session, session, signOut]);
   if (loading || error)
     return (
       <div className="rs-auth">
@@ -128,32 +142,52 @@ export function AuthGate({ children }: { children: ReactNode }) {
       // unsaved work (forms, drafts, pending edits) survives, and collect a
       // fresh sign-in on top. Authentication is not weakened: every API call
       // still fails with 401 until the user signs in again, and no route
-      // change happens behind the user's back.
+      // change happens behind the user's back. Radix Dialog supplies the
+      // focus trap, aria-modal, initial focus and inert background.
+      if (!authValue) return form;
       return (
-        <AuthContext.Provider value={{ session, signOut }}>
+        <AuthContext.Provider value={authValue}>
           {children}
-          <div
-            className="rs-auth rs-auth-overlay"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Session expired"
-            style={{
-              position: "fixed",
-              inset: 0,
-              zIndex: 1000,
-            }}
-          >
-            {form}
-          </div>
+          <Dialog.Root open>
+            <Dialog.Content
+              className="rs-auth-overlay"
+              aria-modal="true"
+              aria-describedby={undefined}
+              onEscapeKeyDown={(event) => event.preventDefault()}
+              onPointerDownOutside={(event) => event.preventDefault()}
+              onInteractOutside={(event) => event.preventDefault()}
+              style={{
+                position: "fixed",
+                inset: 0,
+                top: 0,
+                left: 0,
+                zIndex: 1000,
+                width: "100%",
+                height: "100%",
+                maxWidth: "none",
+                maxHeight: "none",
+                margin: 0,
+                padding: 0,
+                overflow: "visible",
+                border: "none",
+                borderRadius: 0,
+                background: "transparent",
+                boxShadow: "none",
+                transform: "none",
+              }}
+            >
+              <Dialog.Title className="sr-only">Session expired</Dialog.Title>
+              {form}
+            </Dialog.Content>
+          </Dialog.Root>
         </AuthContext.Provider>
       );
     }
     return form;
   }
+  if (!authValue) return null;
   return (
-    <AuthContext.Provider value={{ session: status.session, signOut }}>
-      {children}
-    </AuthContext.Provider>
+    <AuthContext.Provider value={authValue}>{children}</AuthContext.Provider>
   );
 }
 

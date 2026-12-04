@@ -66,37 +66,113 @@ func New(ctx context.Context, db *sql.DB, dir string) (*Store, error) {
 	return open(ctx, db, dir, true)
 }
 
+// encryptedRecord is one table that can hold ciphertext sealed with the
+// instance key. Later migrations add tables, so every query is guarded by
+// sqlite_master before it runs against an older, unmigrated snapshot (a backup
+// under validation) that may lack the table entirely.
+type encryptedRecord struct {
+	table string
+	// count is a scalar subquery counting records that must decrypt.
+	count string
+	// list selects the purpose/ciphertext pair used for the verification union.
+	list string
+	// lookup marks records that open() verifies through provider Get so the
+	// caller keeps the provider-specific error.
+	lookup bool
+}
+
+var encryptedRecords = []encryptedRecord{
+	{"provider_secrets", `SELECT COUNT(*) FROM provider_secrets`, `SELECT 'tmdb',ciphertext FROM provider_secrets`, true},
+	{"integration_configs", `SELECT COUNT(*) FROM integration_configs`, `SELECT 'config:' || name,ciphertext FROM integration_configs`, false},
+	{"release_candidates", `SELECT COUNT(*) FROM release_candidates`, `SELECT 'release',payload FROM release_candidates`, false},
+	{"downloads", `SELECT COUNT(*) FROM downloads`, `SELECT 'download',payload FROM downloads`, false},
+	{"indexers", `SELECT COUNT(*) FROM indexers`, `SELECT 'indexer:' || id,ciphertext FROM indexers`, false},
+	{"request_webhooks", `SELECT COUNT(*) FROM request_webhooks`, `SELECT 'discord:' || account_id,ciphertext FROM request_webhooks`, false},
+	{"request_lists", `SELECT COUNT(*) FROM request_lists WHERE ciphertext IS NOT NULL`, `SELECT 'request-list:' || id,ciphertext FROM request_lists WHERE ciphertext IS NOT NULL`, false},
+	{"discord_bot_config", `SELECT COUNT(*) FROM discord_bot_config`, `SELECT 'discord-bot',ciphertext FROM discord_bot_config`, false},
+	{"discord_bot_jobs", `SELECT COUNT(*) FROM discord_bot_jobs`, `SELECT 'discord-job:' || id,ciphertext FROM discord_bot_jobs`, false},
+	// Notification channels seal provider webhook URLs/tokens with the
+	// "notification:<id>" purpose (never in config_json), and the singleton
+	// administrator TOTP secret uses "config:admin-totp".
+	{"notification_channels", `SELECT COUNT(*) FROM notification_channels WHERE secret_ciphertext IS NOT NULL`, `SELECT 'notification:' || id,secret_ciphertext FROM notification_channels WHERE secret_ciphertext IS NOT NULL`, false},
+	{"admin_totp", `SELECT COUNT(*) FROM admin_totp`, `SELECT 'config:admin-totp',secret_ciphertext FROM admin_totp`, false},
+}
+
+// presentRecords returns the encrypted tables this database actually has.
+func presentRecords(ctx context.Context, db *sql.DB) ([]encryptedRecord, error) {
+	present := make([]encryptedRecord, 0, len(encryptedRecords))
+	for _, record := range encryptedRecords {
+		var exists int
+		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?`, record.table).Scan(&exists); err != nil {
+			return nil, err
+		}
+		if exists > 0 {
+			present = append(present, record)
+		}
+	}
+	return present, nil
+}
+
+// countEncrypted totals the records that would become unreadable without the
+// matching key. A lost key file is fatal whenever this is non-zero.
+func countEncrypted(ctx context.Context, db *sql.DB) (int, error) {
+	present, err := presentRecords(ctx, db)
+	if err != nil || len(present) == 0 {
+		return 0, err
+	}
+	parts := make([]string, len(present))
+	for i, record := range present {
+		parts[i] = "(" + record.count + ")"
+	}
+	var count int
+	if err := db.QueryRowContext(ctx, "SELECT "+strings.Join(parts, " + ")).Scan(&count); err != nil {
+		return 0, err
+	}
+	return count, nil
+}
+
+// verifyEncrypted decrypts every stored secret, so a wrong or missing key is
+// reported before the application relies on the records.
+func verifyEncrypted(ctx context.Context, db *sql.DB, store *Store, includeLookup bool) error {
+	present, err := presentRecords(ctx, db)
+	if err != nil {
+		return err
+	}
+	queries := make([]string, 0, len(present))
+	for _, record := range present {
+		if record.lookup && !includeLookup {
+			continue
+		}
+		queries = append(queries, record.list)
+	}
+	if len(queries) == 0 {
+		return nil
+	}
+	rows, err := db.QueryContext(ctx, strings.Join(queries, " UNION ALL "))
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var purpose string
+		var sealed []byte
+		if err := rows.Scan(&purpose, &sealed); err != nil {
+			return err
+		}
+		if _, err := store.Open(purpose, sealed); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
 // Validate checks the saved key and all encrypted records without creating a key.
 func Validate(ctx context.Context, db *sql.DB, dir string) error {
 	// Older verified snapshots may predate some encrypted tables. Validation
 	// inspects only these known schemas and never migrates a backup.
-	queries := []string{}
-	count := 0
-	for _, item := range []struct{ table, query string }{
-		{"provider_secrets", `SELECT 'tmdb',ciphertext FROM provider_secrets`},
-		{"integration_configs", `SELECT 'config:' || name,ciphertext FROM integration_configs`},
-		{"release_candidates", `SELECT 'release',payload FROM release_candidates`},
-		{"downloads", `SELECT 'download',payload FROM downloads`},
-		{"indexers", `SELECT 'indexer:' || id,ciphertext FROM indexers`},
-		{"request_webhooks", `SELECT 'discord:' || account_id,ciphertext FROM request_webhooks`},
-		{"request_lists", `SELECT 'request-list:' || id,ciphertext FROM request_lists WHERE ciphertext IS NOT NULL`},
-		{"discord_bot_config", `SELECT 'discord-bot',ciphertext FROM discord_bot_config`},
-		{"discord_bot_jobs", `SELECT 'discord-job:' || id,ciphertext FROM discord_bot_jobs`},
-		{"notification_channels", `SELECT 'notification:' || id,secret_ciphertext FROM notification_channels WHERE secret_ciphertext IS NOT NULL`},
-	} {
-		var exists int
-		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?`, item.table).Scan(&exists); err != nil {
-			return err
-		}
-		if exists == 0 {
-			continue
-		}
-		var n int
-		if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+item.table).Scan(&n); err != nil {
-			return err
-		}
-		count += n
-		queries = append(queries, item.query)
+	count, err := countEncrypted(ctx, db)
+	if err != nil {
+		return err
 	}
 	if count == 0 {
 		if _, err := os.Lstat(filepath.Join(dir, "secrets.key")); errors.Is(err, os.ErrNotExist) {
@@ -115,31 +191,12 @@ func Validate(ctx context.Context, db *sql.DB, dir string) error {
 	if err != nil {
 		return err
 	}
-	if len(queries) == 0 {
-		return nil
-	}
-	rows, err := db.QueryContext(ctx, strings.Join(queries, " UNION ALL "))
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	store := &Store{db: db, aead: aead}
-	for rows.Next() {
-		var purpose string
-		var sealed []byte
-		if err := rows.Scan(&purpose, &sealed); err != nil {
-			return err
-		}
-		if _, err := store.Open(purpose, sealed); err != nil {
-			return err
-		}
-	}
-	return rows.Err()
+	return verifyEncrypted(ctx, db, &Store{db: db, aead: aead}, true)
 }
 
 func open(ctx context.Context, db *sql.DB, dir string, create bool) (*Store, error) {
-	var count int
-	if err := db.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM provider_secrets) + (SELECT COUNT(*) FROM integration_configs) + (SELECT COUNT(*) FROM release_candidates) + (SELECT COUNT(*) FROM downloads) + (SELECT COUNT(*) FROM indexers) + (SELECT COUNT(*) FROM request_webhooks) + (SELECT COUNT(*) FROM request_lists WHERE ciphertext IS NOT NULL) + (SELECT COUNT(*) FROM discord_bot_config) + (SELECT COUNT(*) FROM discord_bot_jobs)`).Scan(&count); err != nil {
+	count, err := countEncrypted(ctx, db)
+	if err != nil {
 		return nil, err
 	}
 	key, err := SecretFile(filepath.Join(dir, "secrets.key"), 32, create && count == 0)
@@ -159,22 +216,7 @@ func open(ctx context.Context, db *sql.DB, dir string, create bool) (*Store, err
 		if _, err := store.Get(ctx); err != nil {
 			return nil, err
 		}
-		rows, err := db.QueryContext(ctx, `SELECT 'config:' || name, ciphertext FROM integration_configs UNION ALL SELECT 'release', payload FROM release_candidates UNION ALL SELECT 'download', payload FROM downloads UNION ALL SELECT 'indexer:' || id,ciphertext FROM indexers UNION ALL SELECT 'discord:' || account_id,ciphertext FROM request_webhooks UNION ALL SELECT 'request-list:' || id,ciphertext FROM request_lists WHERE ciphertext IS NOT NULL UNION ALL SELECT 'discord-bot',ciphertext FROM discord_bot_config UNION ALL SELECT 'discord-job:' || id,ciphertext FROM discord_bot_jobs`)
-		if err != nil {
-			return nil, err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var purpose string
-			var sealed []byte
-			if err := rows.Scan(&purpose, &sealed); err != nil {
-				return nil, err
-			}
-			if _, err := store.Open(purpose, sealed); err != nil {
-				return nil, err
-			}
-		}
-		if err := rows.Err(); err != nil {
+		if err := verifyEncrypted(ctx, db, store, false); err != nil {
 			return nil, err
 		}
 	}

@@ -224,6 +224,19 @@ func (s *Service) runUpgrade(ctx context.Context, claim upgradeClaim) error {
 	renewerDone := make(chan struct{})
 	go func() {
 		defer close(renewerDone)
+		defer func() {
+			if r := recover(); r != nil {
+				slog.Default().Error("music upgrade lease renewer panicked", "job_id", claim.jobID, "panic", r)
+				panicCtx, cancel := context.WithTimeout(base, 15*time.Second)
+				defer cancel()
+				_ = s.finishUpgradeItem(panicCtx, claim, "failed", &Error{Code: "music_upgrade_worker", Message: "The upgrade worker stopped unexpectedly. Review the item before retrying."})
+				select {
+				case claimErr <- errors.New("the upgrade lease renewer panicked"):
+				default:
+				}
+				cancelLease()
+			}
+		}()
 		ticker := time.NewTicker(time.Duration(upgradeLeaseSeconds) * time.Second / 3)
 		defer ticker.Stop()
 		for {

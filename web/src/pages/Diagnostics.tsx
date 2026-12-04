@@ -52,6 +52,7 @@ export function Diagnostics() {
                   </tr>
                 </thead>
                 <tbody>
+                  {/* Server-capped at 50 (internal/httpapi/diagnostics_extra.go). */}
                   {data.downloads.map((item) => (
                     <tr key={item.id}>
                       <td>{item.media}</td>
@@ -93,6 +94,7 @@ export function Diagnostics() {
                   </tr>
                 </thead>
                 <tbody>
+                  {/* Server-capped at 50 (internal/httpapi/diagnostics_extra.go). */}
                   {data.blacklist.map((item) => (
                     <tr key={item.id}>
                       <td>{item.title}</td>
@@ -121,6 +123,7 @@ export function Diagnostics() {
                   </tr>
                 </thead>
                 <tbody>
+                  {/* Server-capped at 50 (internal/httpapi/diagnostics_extra.go). */}
                   {data.indexers.map((item) => (
                     <tr key={item.id}>
                       <td>{item.name}</td>
@@ -151,6 +154,7 @@ export function Diagnostics() {
                   </tr>
                 </thead>
                 <tbody>
+                  {/* Server-capped at 20 (internal/httpapi/diagnostics_extra.go). */}
                   {data.automation_runs.map((item) => (
                     <tr key={item.id}>
                       <td>{item.state}</td>
@@ -178,6 +182,7 @@ export function Diagnostics() {
                   </tr>
                 </thead>
                 <tbody>
+                  {/* Server-capped at 50 (internal/httpapi/diagnostics_extra.go). */}
                   {data.events.map((item) => (
                     <tr key={item.id}>
                       <td>{formatTimestamp(item.occurred_at)}</td>

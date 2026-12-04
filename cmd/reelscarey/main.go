@@ -89,6 +89,9 @@ func run(_ *slog.Logger) error {
 	}
 	defer func() { guard.Close() }()
 	for {
+		// A pending restore must finish even if this run is being interrupted:
+		// it gets its own bounded deadline and never inherits the cancelled
+		// run/signal context.
 		apply, done := context.WithTimeout(context.Background(), 10*time.Minute)
 		err = backups.ApplyPending(apply, cfg, version)
 		done()
@@ -157,6 +160,8 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger) (bool, e
 	musicService.EnableiTunes()
 	musicService.SetArtworkDir(filepath.Join(cfg.ConfigDir, "artwork"))
 	musicService.SetSecrets(secretStore)
+	// The bounded MusicBrainz base load must not inherit a cancelled run
+	// context; its own 30s deadline is the only limit.
 	musicBrainzCtx, musicBrainzCancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer musicBrainzCancel()
 	if err := musicService.LoadMusicBrainzBase(musicBrainzCtx); err != nil {

@@ -97,19 +97,13 @@ func (s *Service) ProcessAnnounces(ctx context.Context) (bool, error) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		ticker := time.NewTicker(15 * time.Second)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-work.Done():
-				return
-			case <-ticker.C:
-				if e := s.heartbeatAnnounces(work, owner); e != nil {
-					cancel()
-					return
-				}
-			}
-		}
+		jobHeartbeat(work, cancel, 15*time.Second, func() {
+			finish, stop := context.WithTimeout(context.Background(), 3*time.Second)
+			defer stop()
+			_, _ = s.db.ExecContext(finish, `UPDATE announce_events SET processing_state='retry',lease_owner=NULL,lease_until=NULL,next_run=?,message=? WHERE lease_owner=? AND processing_state='processing'`, s.now().Unix()+60, "The announce heartbeat stopped unexpectedly; the event was returned for retry.", owner)
+		}, func(ctx context.Context) error {
+			return s.heartbeatAnnounces(ctx, owner)
+		})
 	}()
 	e = s.announcePass(work, owner, batch)
 	cancel()
@@ -195,7 +189,7 @@ func (s *Service) announcePass(ctx context.Context, owner string, batch []announ
 	if s.workflow == nil {
 		return nil
 	}
-	idx, e := s.rssTargets(ctx)
+	idx, future, e := s.rssTargets(ctx)
 	if e != nil {
 		return e
 	}
@@ -216,7 +210,7 @@ func (s *Service) announcePass(ctx context.Context, owner string, batch []announ
 			}
 			return e
 		}
-		if _, e := s.handleAnnounce(ctx, owner, ev, idx, store, profiles); e != nil {
+		if _, e := s.handleAnnounce(ctx, owner, ev, idx, future, store, profiles); e != nil {
 			if errors.Is(e, ErrLease) {
 				continue
 			}
@@ -231,7 +225,7 @@ func (s *Service) announcePass(ctx context.Context, owner string, batch []announ
 // becomes 'done' with the download recorded, a transient failure becomes
 // 'retry' with a bounded backoff, and every terminal rejection or staleness
 // becomes 'done' with the reason encoded in outcome and message.
-func (s *Service) handleAnnounce(ctx context.Context, owner string, ev announceEvent, idx rssIndex, store *quality.Store, profiles map[int64]quality.Profile) (bool, error) {
+func (s *Service) handleAnnounce(ctx context.Context, owner string, ev announceEvent, idx rssIndex, future rssIndex, store *quality.Store, profiles map[int64]quality.Profile) (bool, error) {
 	// Matching uses the same identity rules as the scheduled search: the feed
 	// title is mapped to saved targets by episode label or year, then filtered.
 	// Automatic grabbing is deliberately narrow here.
@@ -258,7 +252,7 @@ func (s *Service) handleAnnounce(ctx context.Context, owner string, ev announceE
 		distinct[t.MediaID] = true
 	}
 	if len(eligible) == 0 {
-		return false, s.unmatchedAnnounce(ctx, owner, ev, idx, store, profiles)
+		return false, s.unmatchedAnnounce(ctx, owner, ev, idx, future, store, profiles)
 	}
 	if len(distinct) > 1 {
 		// A title that resolves to more than one canonical title is ambiguous
@@ -345,11 +339,7 @@ func (s *Service) handleAnnounce(ctx context.Context, owner string, ev announceE
 // episodes on or after their listed air date, so the announce is deferred to
 // that date (bounded by announceDeferHorizon and the attempt limit) with the
 // explicit outcome not_aired. Everything else stays unmatched.
-func (s *Service) unmatchedAnnounce(ctx context.Context, owner string, ev announceEvent, idx rssIndex, store *quality.Store, profiles map[int64]quality.Profile) error {
-	future, e := s.futureIndex(ctx, idx, rssTargetLimit)
-	if e != nil {
-		return e
-	}
+func (s *Service) unmatchedAnnounce(ctx context.Context, owner string, ev announceEvent, idx rssIndex, future rssIndex, store *quality.Store, profiles map[int64]quality.Profile) error {
 	matches := future.match(ev.ReleaseName)
 	candidates := []searchTarget{}
 	distinct := map[int64]bool{}
@@ -388,7 +378,7 @@ func (s *Service) unmatchedAnnounce(ctx context.Context, owner string, ev announ
 		return s.completeAnnounce(ctx, owner, ev, "done", "rejected", "No announce candidate satisfies this title's quality profile, seed, size or identity rules.", "", nil)
 	}
 	if t.EpisodeID == nil {
-		// futureTargetSQL only produces episode targets; this cannot happen.
+		// The future index only produces episode targets; this cannot happen.
 		return s.completeAnnounce(ctx, owner, ev, "done", "unmatched", "No monitored missing movie or ordinary single episode matched this announce title.", "", nil)
 	}
 	var airDate string

@@ -3,6 +3,7 @@ package music
 import (
 	"context"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"strconv"
@@ -547,6 +548,10 @@ func (s *Service) startStreamCacheFill(fileID int64, codec string, bitRate int, 
 
 	go func() {
 		defer func() {
+			if r := recover(); r != nil {
+				slog.Default().Error("music stream cache fill panicked", "file_id", fileID, "codec", codec, "panic", r)
+				s.streamFillFailed.Add(1)
+			}
 			s.streamFillMu.Lock()
 			delete(s.streamFills, key)
 			s.streamFillMu.Unlock()

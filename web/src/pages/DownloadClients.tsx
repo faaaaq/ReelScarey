@@ -36,7 +36,7 @@ type Client = {
 };
 type Defaults = { torrent: string; usenet: string; revision: number };
 type State = { items: Client[]; defaults: Defaults; downloads_root?: string };
-type Builtin = {
+export type Builtin = {
   present: boolean;
   enabled: boolean;
   state: string;
@@ -466,12 +466,77 @@ function VPNCard() {
     </section>
   );
 }
-const builtinStates: Record<string, string> = {
-  running: "Running",
-  starting: "Starting…",
-  stopped: "Stopped",
-  failed: "Needs attention",
+/** One status-driven explanation shared by Download clients and Status. */
+export type BuiltinSummary = {
+  label: string;
+  color: "green" | "red" | "gray";
+  detail: string;
 };
+
+/**
+ * Describes the built-in client from the fields the server actually reports.
+ * The copy never claims the client is on when the saved flag or the daemon
+ * state says otherwise.
+ */
+export function builtinClientSummary(data: Builtin): BuiltinSummary {
+  if (!data.present) {
+    return {
+      label: "Not available in this installation",
+      color: "gray",
+      detail:
+        "This installation does not include the built-in qBittorrent binary (native and development builds do not ship it). Connect your own torrent client before automatic torrent downloads can run.",
+    };
+  }
+  if (!data.enabled) {
+    return {
+      label: "Turned off",
+      color: "gray",
+      detail:
+        "Turned off. Downloads do not use it; turn it on again or keep another client as the torrent default.",
+    };
+  }
+  switch (data.state) {
+    case "running":
+      return {
+        label: "Running",
+        color: "green",
+        detail:
+          "Enabled and running. Downloads use it unless another client is the torrent default.",
+      };
+    case "starting":
+      return {
+        label: "Starting…",
+        color: "gray",
+        detail:
+          "Enabled and starting. Downloads wait for the daemon to answer before using it.",
+      };
+    case "failed":
+      return {
+        label: "Needs attention",
+        color: "red",
+        detail: data.message
+          ? `Enabled, but the daemon is not running: ${data.message}`
+          : "Enabled, but the daemon is not running. Its saved settings are kept; use the controls here to retry.",
+      };
+    case "stopped":
+      return {
+        label: "Enabled, stopped",
+        color: "gray",
+        detail: data.message
+          ? `Enabled but not running right now: ${data.message}`
+          : "Enabled but not running right now. Existing jobs keep their saved client, and new torrent downloads wait until it runs.",
+      };
+    default:
+      return {
+        label: "Status unavailable",
+        color: "gray",
+        detail: data.message
+          ? `The server reported the state “${data.state}”: ${data.message}`
+          : `The server reported the state “${data.state}”, which this page does not recognise. Reload before changing this client.`,
+      };
+  }
+}
+
 function BuiltinCard({ reload }: { reload: () => void }) {
   const resource = useResource<Builtin>("/download-clients/builtin");
   const [port, setPort] = useState(""),
@@ -502,6 +567,7 @@ function BuiltinCard({ reload }: { reload: () => void }) {
   }
   const data = resource.data;
   const enabled = data?.enabled ?? false;
+  const summary = data ? builtinClientSummary(data) : undefined;
   return (
     <section className="rs-fieldset">
       <div className="rs-legend">
@@ -513,30 +579,15 @@ function BuiltinCard({ reload }: { reload: () => void }) {
         code={resource.code}
         retry={resource.reload}
       />
-      {data && (
+      {data && summary && (
         <>
           <p>
-            The application supervises a private qBittorrent daemon inside its
-            own container. Its API stays on the container's loopback interface,
-            so nothing outside the app can reach it. Torrent data is written to
-            the shared download folder and imported with the same verification
-            as every other client. It is included and turned on by default, so a
-            new installation can download without any setup.
+            {data.present
+              ? "The application supervises a private qBittorrent daemon inside its own container. Its API stays on the container's loopback interface, so nothing outside the app can reach it. Torrent data is written to the shared download folder and imported with the same verification as every other client. The Docker image includes it and starts it enabled on a new installation; the status below always reflects the saved setting and whether the daemon is running."
+              : "This is a native or development build, which does not ship the built-in qBittorrent binary, so the supervised daemon cannot run here. Connect your own torrent client; a Docker deployment includes the built-in client and starts it enabled."}
           </p>
           <p>
-            Status:{" "}
-            <Badge
-              color={
-                data.state === "running"
-                  ? "green"
-                  : data.state === "failed"
-                    ? "red"
-                    : "gray"
-              }
-            >
-              {builtinStates[data.state] ?? data.state}
-            </Badge>
-            {data.message ? ` · ${data.message}` : ""}
+            Status: <Badge color={summary.color}>{summary.label}</Badge>
           </p>
           {enabled && data.active_jobs > 0 && (
             <p>
@@ -545,11 +596,7 @@ function BuiltinCard({ reload }: { reload: () => void }) {
               cannot be turned off until they finish.
             </p>
           )}
-          <p className="rs-form-help">
-            {enabled
-              ? "Included and on by default: downloads use it unless another client is the torrent default. Turning it off clears that default, and ReelScarey then asks you to connect your own client."
-              : "Turned off. ReelScarey asks you to connect your own download client until this is turned on again."}
-          </p>
+          <p className="rs-form-help">{summary.detail}</p>
           <fieldset disabled={busy} className="backup-fields">
             {data.present ? (
               <>

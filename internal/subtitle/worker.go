@@ -28,9 +28,39 @@ func (s *Service) Run(ctx context.Context, logger *slog.Logger) {
 		}
 	}
 }
-func (s *Service) ProcessNext(ctx context.Context) (bool, error) {
-	if processed, e := s.ProcessEdit(ctx); processed || e != nil {
-		return processed, e
+
+// jobPanicMessage is the bounded, user-visible outcome recorded for a job
+// whose runner panicked. It never includes the panic value or a stack.
+const jobPanicMessage = "The job stopped unexpectedly. Review this file and run it again."
+
+// failPanickedJob records a bounded failure for a claimed job whose runner
+// panicked and releases its lease so the interrupted work can be reviewed
+// and retried. It deliberately uses a detached, bounded context so a
+// cancelled worker context cannot leave the job leased.
+func (s *Service) failPanickedJob(ctx context.Context, j Job) {
+	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	// A failed job is claimable again, so pause it for a bounded backoff to
+	// avoid a panic loop; Retry resets next_run for explicit review.
+	next := s.now().Unix() + int64((5 * time.Minute).Seconds())
+	_, _ = s.db.ExecContext(finish, `UPDATE subtitle_jobs SET state='failed',message=?,next_run=?,lease_owner='',lease_until=0,updated_at=? WHERE id=? AND lease_owner=?`, jobPanicMessage, next, s.now().Unix(), j.ID, j.owner)
+}
+
+func (s *Service) ProcessNext(ctx context.Context) (processed bool, err error) {
+	var claimed Job
+	// A panic in a provider, prober or handler must never escape a job
+	// goroutine: it is logged and converted into a bounded failed job.
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Default().Error("subtitle job panicked", "job_id", claimed.ID, "panic", r)
+			if claimed.ID != "" {
+				s.failPanickedJob(ctx, claimed)
+			}
+			processed, err = claimed.ID != "", &Error{Code: "job_panicked", Message: jobPanicMessage}
+		}
+	}()
+	if done, e := s.ProcessEdit(ctx); done || e != nil {
+		return done, e
 	}
 	defer organization.ReadMedia()()
 	if e := organization.EnsureMediaAvailable(ctx, s.db); e != nil {
@@ -50,6 +80,7 @@ func (s *Service) ProcessNext(ctx context.Context) (bool, error) {
 	if e != nil {
 		return false, e
 	}
+	claimed = j
 	p, e = s.filePreferences(ctx, j.MediaFileID)
 	if e != nil {
 		return true, e
@@ -58,6 +89,15 @@ func (s *Service) ProcessNext(ctx context.Context) (bool, error) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
+		// A heartbeat panic must not take the process down; cancel the work
+		// and record a bounded failure so the job is not left leased.
+		defer func() {
+			if r := recover(); r != nil {
+				slog.Default().Error("subtitle lease heartbeat panicked", "job_id", j.ID, "panic", r)
+				cancel()
+				s.failPanickedJob(ctx, j)
+			}
+		}()
 		ticker := time.NewTicker(15 * time.Second)
 		defer ticker.Stop()
 		for {
@@ -78,9 +118,12 @@ func (s *Service) ProcessNext(ctx context.Context) (bool, error) {
 			}
 		}
 	}()
-	state, message, err := s.process(work, j, p)
-	cancel()
-	<-done
+	state, message, err := func() (string, string, error) {
+		// Stop and join the heartbeat before the job is finalized, and do the
+		// same while a panic unwinds so the goroutine never leaks.
+		defer func() { cancel(); <-done }()
+		return s.process(work, j, p)
+	}()
 	finish, stop := context.WithTimeout(context.Background(), 3*time.Second)
 	defer stop()
 	next := s.now().Unix() + int64(p.Interval)*60

@@ -84,6 +84,14 @@ func deletionFiles(ctx context.Context, q query, kind string, ids []int64) ([]in
 }
 
 func (s *Service) PreviewDeletion(ctx context.Context, request DeletionRequest) (Plan, error) {
+	return s.previewDeletion(ctx, request, nil)
+}
+
+// previewDeletion builds the reviewed asset set before opening the write
+// transaction. Full media reads and sidecar hashing therefore never hold the
+// app-wide SQLite write lock. afterChecks, set only by a test, runs between that
+// pre-check and the transaction so a changed source can be proven to abort.
+func (s *Service) previewDeletion(ctx context.Context, request DeletionRequest, afterChecks func()) (Plan, error) {
 	unlock, ok := TryReadMedia()
 	if !ok {
 		// Track cleanup releases the write gate between videos. Wait only for
@@ -128,53 +136,20 @@ func (s *Service) PreviewDeletion(ctx context.Context, request DeletionRequest) 
 			}
 		}
 	}
-
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return Plan{}, err
-	}
-	defer tx.Rollback()
-	var count int
-	if err = tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table+" WHERE id IN ("+numbers(ids)+")").Scan(&count); err != nil {
-		return Plan{}, err
-	}
-	if count != len(ids) {
-		return Plan{}, sql.ErrNoRows
-	}
-	current, err := deletionFiles(ctx, tx, request.Selection, ids)
-	if err != nil {
-		return Plan{}, err
-	}
-	if !slices.Equal(files, current) {
-		return Plan{}, problem("revision_conflict", "The selected registrations changed. Review the selection again.")
-	}
-	title := fmt.Sprintf("%d %ss", count, label)
-	if count == 1 {
-		title = "1 " + label
-	}
-	// A single saved title is named, not counted, so the review header and the
-	// activity event say which title the owner reviewed.
-	if request.Selection == "titles" && len(ids) == 1 {
-		var name string
-		if err = tx.QueryRowContext(ctx, `SELECT title FROM media_items WHERE id=?`, ids[0]).Scan(&name); err != nil {
-			if !errors.Is(err, sql.ErrNoRows) {
-				return Plan{}, err
-			}
-		} else if strings.TrimSpace(name) != "" {
-			title = name
-		}
-	}
-	r := &Removal{Title: title, Mode: request.Mode, Selection: request.Selection, IDs: ids, Paths: []string{}}
+	now := time.Now().Unix()
+	r := &Removal{Mode: request.Mode, Selection: request.Selection, IDs: ids, Paths: []string{}}
 	if request.Mode == "delete" {
 		r.Observations = map[string]filecheck.Snapshot{}
 	}
-	now := time.Now().Unix()
 	p := Plan{ID: id(), State: "review", Root: resolved, Phase: "planned", Files: []PlannedFile{}, Created: now, Updated: now, Removal: r}
 	seen := map[string]bool{}
+	// Build every reviewed asset and bounded observation outside the write
+	// transaction, where a large video's checksum and sample reads cannot block
+	// the rest of the application.
 	for _, fileID := range files {
 		var name, sha string
 		var size int64
-		if err = tx.QueryRowContext(ctx, "SELECT relative_path,size_bytes,sha256 FROM "+fileTable+" WHERE id=?", fileID).Scan(&name, &size, &sha); err != nil {
+		if err = s.db.QueryRowContext(ctx, "SELECT relative_path,size_bytes,sha256 FROM "+fileTable+" WHERE id=?", fileID).Scan(&name, &size, &sha); err != nil {
 			return Plan{}, err
 		}
 		r.Paths = append(r.Paths, name)
@@ -198,7 +173,7 @@ func (s *Service) PreviewDeletion(ctx context.Context, request DeletionRequest) 
 		seen[name] = true
 		r.Assets = append(r.Assets, asset)
 		if video {
-			subs, err := removableSidecars(ctx, root, tx, fileID, name, files, request.Mode == "delete")
+			subs, err := removableSidecars(ctx, root, s.db, fileID, name, files, request.Mode == "delete")
 			if err != nil {
 				return Plan{}, err
 			}
@@ -226,6 +201,54 @@ func (s *Service) PreviewDeletion(ctx context.Context, request DeletionRequest) 
 			r.Observations[asset.Source] = observation
 		}
 	}
+	if afterChecks != nil {
+		afterChecks()
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Plan{}, err
+	}
+	defer tx.Rollback()
+	var count int
+	if err = tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table+" WHERE id IN ("+numbers(ids)+")").Scan(&count); err != nil {
+		return Plan{}, err
+	}
+	if count != len(ids) {
+		return Plan{}, sql.ErrNoRows
+	}
+	current, err := deletionFiles(ctx, tx, request.Selection, ids)
+	if err != nil {
+		return Plan{}, err
+	}
+	if !slices.Equal(files, current) {
+		return Plan{}, problem("revision_conflict", "The selected registrations changed. Review the selection again.")
+	}
+	// The reviewed assets are bound to cheap identity facts. A file replaced or
+	// resized after the pre-check aborts before the plan is journaled, while the
+	// full content observation is verified again when the deletion runs.
+	for _, asset := range r.Assets {
+		if err = checkSource(ctx, root, asset, false); err != nil {
+			return Plan{}, err
+		}
+	}
+	title := fmt.Sprintf("%d %ss", count, label)
+	if count == 1 {
+		title = "1 " + label
+	}
+	// A single saved title is named, not counted, so the review header and the
+	// activity event say which title the owner reviewed.
+	if request.Selection == "titles" && len(ids) == 1 {
+		var name string
+		if err = tx.QueryRowContext(ctx, `SELECT title FROM media_items WHERE id=?`, ids[0]).Scan(&name); err != nil {
+			if !errors.Is(err, sql.ErrNoRows) {
+				return Plan{}, err
+			}
+		} else if strings.TrimSpace(name) != "" {
+			title = name
+		}
+	}
+	r.Title = title
 	r.Rows, err = deletionRows(ctx, tx, r, files)
 	if err != nil {
 		return Plan{}, err
@@ -448,8 +471,11 @@ func deleteSelectionRows(ctx context.Context, tx *sql.Tx, r *Removal) error {
 	return err
 }
 
-// Match a sidecar to its video by basename or an explicit registration. A
-// sidecar shared with an unselected registration stays at its original path.
+// Match a sidecar to its video by an explicit registration or a filename whose
+// label-stripped stem is exactly the video's stem. An explicit owner in any of
+// the three sidecar journals keeps a committed import from being orphaned. A
+// sidecar shared with an unselected registration, or named for another video in
+// the folder, stays at its original path.
 func removableSidecars(ctx context.Context, root *os.Root, q query, fileID int64, video string, selected []int64, bounded ...bool) ([]Companion, error) {
 	stem := strings.TrimSuffix(video, path.Ext(video))
 	folder, err := root.Open(filepath.FromSlash(path.Dir(video)))
@@ -464,11 +490,16 @@ func removableSidecars(ctx context.Context, root *os.Root, q query, fileID int64
 	if len(names) > 10000 {
 		return nil, problem("too_many_companions", "The video folder has too many entries.")
 	}
-	rows, err := q.QueryContext(ctx, `SELECT relative_path FROM subtitles WHERE media_file_id=? AND relative_path<>''`, fileID)
+	candidates := map[string]bool{}
+	// Every journal that can record a sidecar is consulted, so a committed
+	// provider or YouTube import is deleted with its video instead of being
+	// orphaned beside it.
+	rows, err := q.QueryContext(ctx, `SELECT relative_path FROM subtitles WHERE media_file_id=? AND relative_path<>''
+		UNION SELECT destination FROM subtitle_imports WHERE media_file_id=? AND phase='committed'
+		UNION SELECT ysi.destination_path FROM youtube_subtitle_imports ysi JOIN youtube_files yf ON yf.job_id=ysi.job_id WHERE yf.media_file_id=? AND ysi.phase='committed'`, fileID, fileID, fileID)
 	if err != nil {
 		return nil, err
 	}
-	candidates := map[string]bool{}
 	for rows.Next() {
 		var name string
 		if err = rows.Scan(&name); err != nil {
@@ -482,10 +513,11 @@ func removableSidecars(ctx context.Context, root *os.Root, q query, fileID int64
 	if err != nil {
 		return nil, err
 	}
-	// The listing decides which video a subtitle is named for. A subtitle is
-	// claimed only when its own stem is not the stem of another video here:
-	// "Movie.1985.srt" belongs to "Movie.1985.mkv", not to "Movie.mkv", even
-	// though the longer name starts with the shorter one.
+	// The listing decides which video a filename-only sidecar is named for. A
+	// subtitle is claimed only when its own stem is not the stem of another
+	// video here: "Movie.1985.srt" belongs to "Movie.1985.mkv", and
+	// "Movie.1080p.en.srt" belongs to the unregistered "Movie.1080p.mkv", not to
+	// "Movie.mkv", even though the longer names start with the shorter one.
 	own := strings.ToLower(path.Base(stem))
 	videos := map[string]bool{}
 	for _, name := range names {
@@ -495,10 +527,14 @@ func removableSidecars(ctx context.Context, root *os.Root, q query, fileID int64
 	}
 	for _, name := range names {
 		full := path.Join(path.Dir(video), name)
-		if !strings.HasPrefix(strings.ToLower(full), strings.ToLower(stem)+".") || !isSubtitleExtension(full) {
+		if !isSubtitleExtension(full) {
 			continue
 		}
-		if named := strings.ToLower(strings.TrimSuffix(name, path.Ext(name))); named != own && videos[named] {
+		named := strings.ToLower(strings.TrimSuffix(name, path.Ext(name)))
+		if named != own && videos[named] {
+			continue
+		}
+		if !sidecarNamedFor(named, own) {
 			continue
 		}
 		candidates[full] = true
@@ -511,7 +547,10 @@ func removableSidecars(ctx context.Context, root *os.Root, q query, fileID int64
 	out := []Companion{}
 	for _, name := range keys {
 		var shared int
-		if err = q.QueryRowContext(ctx, `SELECT COUNT(*) FROM subtitles WHERE relative_path=? COLLATE NOCASE AND media_file_id NOT IN (`+numbers(selected)+`)`, name).Scan(&shared); err != nil {
+		if err = q.QueryRowContext(ctx, `SELECT
+			(SELECT COUNT(*) FROM subtitles WHERE relative_path=? COLLATE NOCASE AND media_file_id NOT IN (`+numbers(selected)+`))+
+			(SELECT COUNT(*) FROM subtitle_imports WHERE destination=? COLLATE NOCASE AND media_file_id NOT IN (`+numbers(selected)+`))+
+			(SELECT COUNT(*) FROM youtube_subtitle_imports ysi WHERE ysi.destination_path=? COLLATE NOCASE AND ysi.job_id NOT IN (SELECT job_id FROM youtube_files WHERE media_file_id IN (`+numbers(selected)+`)))`, name, name, name).Scan(&shared); err != nil {
 			return nil, err
 		}
 		if shared == 0 {
@@ -540,6 +579,45 @@ func removableSidecars(ctx context.Context, root *os.Root, q query, fileID int64
 		out = append(out, asset)
 	}
 	return out, nil
+}
+
+// sidecarNamedFor reports whether a subtitle's label-stripped stem is exactly
+// the selected video's stem. A suffix is accepted only when every part is a
+// known language or subtitle label, so "Movie.en" belongs to "Movie" but
+// "Movie.1080p.en" and "Movie.1985" do not.
+func sidecarNamedFor(base, stem string) bool {
+	if base == stem {
+		return true
+	}
+	prefix := stem + "."
+	if !strings.HasPrefix(base, prefix) {
+		return false
+	}
+	for _, part := range strings.Split(base[len(prefix):], ".") {
+		if !subtitleLabelPart(part) {
+			return false
+		}
+	}
+	return true
+}
+
+// subtitleLabelPart recognises the trailing parts a sidecar may add to its
+// video's stem: an ISO language code or name, and the variant and
+// hearing-impaired labels the subtitle package understands.
+func subtitleLabelPart(part string) bool {
+	switch part {
+	case "forced", "foreign", "signs", "signs-songs", "songs", "sdh", "hi", "cc":
+		return true
+	}
+	switch part {
+	case "en", "eng", "english", "es", "spa", "spanish", "fr", "fra", "fre", "french",
+		"de", "deu", "ger", "german", "it", "ita", "italian", "ja", "jpn", "japanese",
+		"ko", "kor", "korean", "pt-br", "pob", "por-br", "pt-pt", "por", "pt",
+		"zh-cn", "chi", "zho", "zh", "zh-tw", "cht", "nl", "nld", "dut", "ru", "rus",
+		"ar", "ara", "pl", "pol", "sv", "swe", "uk", "ukr":
+		return true
+	}
+	return false
 }
 
 func isSubtitleExtension(name string) bool {

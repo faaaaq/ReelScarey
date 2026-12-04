@@ -1,13 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Button, TextField } from "@radix-ui/themes";
-import {
-  ChevronLeft,
-  ChevronRight,
-  FolderCog,
-  RefreshCw,
-  Search,
-  Undo2,
-} from "lucide-react";
+import { FolderCog, RefreshCw, Search, Undo2 } from "lucide-react";
 import {
   Alert,
   EmptyState,
@@ -16,6 +9,7 @@ import {
   Label,
   PageBody,
   PageToolbar,
+  Pager,
   ProgressBar,
   Modal,
   Table,
@@ -680,29 +674,14 @@ export function MusicOrganize() {
                 </tbody>
               </Table>
             )}
-            <div className="mus-paging">
-              <span>{`Page ${page} of ${pageCount} · ${files.data.total} registered files · ${selected.length} selected`}</span>
-              <Button
-                size="1"
-                variant="soft"
-                aria-label="Previous page"
-                disabled={pending || page <= 1}
-                onClick={() => setPage((value) => Math.max(1, value - 1))}
-              >
-                <ChevronLeft size={14} aria-hidden="true" /> Previous
-              </Button>
-              <Button
-                size="1"
-                variant="soft"
-                aria-label="Next page"
-                disabled={pending || page >= pageCount}
-                onClick={() =>
-                  setPage((value) => Math.min(pageCount, value + 1))
-                }
-              >
-                Next <ChevronRight size={14} aria-hidden="true" />
-              </Button>
-            </div>
+            <Pager
+              page={page}
+              pages={pageCount}
+              onPage={setPage}
+              pageName="page"
+              disabled={pending}
+              summary={`${files.data.total} registered files · ${selected.length} selected`}
+            />
           </FieldSet>
         )}
         <FieldSet
@@ -1159,31 +1138,14 @@ export function MusicOrganize() {
               </p>
             )}
           {conversions.data && conversionPageCount > 1 && (
-            <div className="mus-paging">
-              <span>{`Page ${convPage} of ${conversionPageCount} · ${conversions.data.total} queued jobs`}</span>
-              <Button
-                size="1"
-                variant="soft"
-                aria-label="Previous conversions page"
-                disabled={pending || convPage <= 1}
-                onClick={() => setConvPage((value) => Math.max(1, value - 1))}
-              >
-                <ChevronLeft size={14} aria-hidden="true" /> Previous
-              </Button>
-              <Button
-                size="1"
-                variant="soft"
-                aria-label="Next conversions page"
-                disabled={pending || convPage >= conversionPageCount}
-                onClick={() =>
-                  setConvPage((value) =>
-                    Math.min(conversionPageCount, value + 1),
-                  )
-                }
-              >
-                Next <ChevronRight size={14} aria-hidden="true" />
-              </Button>
-            </div>
+            <Pager
+              page={convPage}
+              pages={conversionPageCount}
+              onPage={setConvPage}
+              pageName="conversions page"
+              disabled={pending}
+              summary={`${conversions.data.total} queued jobs`}
+            />
           )}
         </FieldSet>
       </PageBody>

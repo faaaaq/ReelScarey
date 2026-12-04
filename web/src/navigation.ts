@@ -256,10 +256,39 @@ export const navigation: NavItem[] = [
   },
 ];
 
-export function childActive(child: NavChild, place: Place) {
-  if (child.match) return child.match(place);
-  const [path] = child.to.split("?");
-  return place.pathname === path;
+/** The route path behind a child link, ignoring any query string or hash. */
+function childPath(child: NavChild) {
+  return child.to.split(/[?#]/, 1)[0];
+}
+
+/**
+ * How specifically a child matches the current place. Higher is more specific
+ * so `/storage/insights` wins over `/storage`; -1 means it does not match.
+ * Custom matches (search/import kinds) keep their own query-aware test.
+ */
+function childMatchDepth(child: NavChild, place: Place) {
+  if (child.match) return child.match(place) ? childPath(child).length : -1;
+  const target = childPath(child);
+  if (place.pathname === target) return target.length;
+  if (place.pathname.startsWith(`${target}/`)) return target.length;
+  return -1;
+}
+
+/**
+ * The single most specific child for a place. Used by the sidebar and
+ * breadcrumbs so a parent path does not leave two nested entries active.
+ */
+export function activeChild(children: NavChild[], place: Place) {
+  let match: NavChild | undefined;
+  let depth = -1;
+  for (const child of children) {
+    const candidate = childMatchDepth(child, place);
+    if (candidate > depth) {
+      depth = candidate;
+      match = child;
+    }
+  }
+  return match;
 }
 
 const titles: Record<string, string> = {
@@ -324,6 +353,7 @@ export function pageTitle(pathname: string) {
   if (titles[pathname]) return titles[pathname];
   if (/^\/series\/[^/]+$/.test(pathname)) return "TV show";
   if (/^\/movies\/[^/]+$/.test(pathname)) return "Movie details";
+  if (/^\/jobs\/[^/]+$/.test(pathname)) return "Job monitor";
   if (/^\/music\/artists\/[^/]+$/.test(pathname)) return "Music artist";
   if (/^\/music\/albums\/[^/]+$/.test(pathname)) return "Music album";
   return "Page not found";
@@ -340,7 +370,9 @@ export function breadcrumbs(place: Place): Crumb[] {
   const title = pageTitle(place.pathname);
   if (!section) return [{ label: title }];
   if (section.to === place.pathname) return [{ label: section.label }];
-  const child = section.children?.find((entry) => childActive(entry, place));
+  const child = section.children
+    ? activeChild(section.children, place)
+    : undefined;
   const trail: Crumb[] = [{ label: section.label, to: section.to }];
   // When the page *is* the child, its label would repeat the page title.
   if (child && child.to.split("?")[0] !== place.pathname)

@@ -28,13 +28,15 @@ import {
 } from "react-router-dom";
 import { GlobalSearch } from "./components/GlobalSearch";
 import { AppHeader, ShellA11y } from "./components/AppHeader";
-import { PageLoadBoundary } from "./components/PageLoadBoundary";
+import {
+  PageErrorBoundary,
+  PageLoadBoundary,
+} from "./components/PageLoadBoundary";
 import { HistoryTray } from "./components/HistoryTray";
 import { ThemeToggle } from "./components/ThemeToggle";
-import { MusicPlayerBar, MusicPlayerProvider } from "./musicPlayer";
 import { AuthGate, useAuth } from "./auth";
 import { hasAccess, type Session } from "./api";
-import { childActive, navigation, pageTitle, type Place } from "./navigation";
+import { activeChild, navigation, pageTitle, type Place } from "./navigation";
 import { YouTubeReviewBadge } from "./pages/youtube/ReviewBadge";
 import { MediaWorkBanner } from "./components/MediaWorkBanner";
 import { MusicLayout } from "./components/MusicLayout";
@@ -228,6 +230,14 @@ const MusicWanted = lazy(() =>
 const MusicSettings = lazy(() =>
   import("./pages/MusicSettings").then((m) => ({ default: m.MusicSettings })),
 );
+// The player module is large and only needed once something plays; keep it
+// out of the initial shell bundle like the page chunks.
+const MusicPlayerProvider = lazy(() =>
+  import("./musicPlayer").then((m) => ({ default: m.MusicPlayerProvider })),
+);
+const MusicPlayerBar = lazy(() =>
+  import("./musicPlayer").then((m) => ({ default: m.MusicPlayerBar })),
+);
 
 export default function App() {
   return (
@@ -392,27 +402,29 @@ function LimitedShellFrame({
           </PageBody>
         )}
         <Suspense fallback={<LoadingIndicator />}>
-          <Routes>
-            <Route path="/login" element={<Navigate to={home} replace />} />
-            <Route
-              path="/account/password"
-              element={
-                <PageBody>
-                  <ChangeAccountPassword />
-                </PageBody>
-              }
-            />
-            <Route path="/" element={defaultPage} />
-            <Route
-              path="/requests"
-              element={limitedRoute(requests, <RequesterHome embedded />)}
-            />
-            <Route
-              path="/music/player"
-              element={limitedRoute(music, <MusicFullPlayer />)}
-            />
-            <Route path="*" element={<Navigate to={home} replace />} />
-          </Routes>
+          <PageErrorBoundary key={location.pathname}>
+            <Routes>
+              <Route path="/login" element={<Navigate to={home} replace />} />
+              <Route
+                path="/account/password"
+                element={
+                  <PageBody>
+                    <ChangeAccountPassword />
+                  </PageBody>
+                }
+              />
+              <Route path="/" element={defaultPage} />
+              <Route
+                path="/requests"
+                element={limitedRoute(requests, <RequesterHome embedded />)}
+              />
+              <Route
+                path="/music/player"
+                element={limitedRoute(music, <MusicFullPlayer />)}
+              />
+              <Route path="*" element={<Navigate to={home} replace />} />
+            </Routes>
+          </PageErrorBoundary>
         </Suspense>
       </main>
       {music && <MusicPlayerBar />}
@@ -478,9 +490,23 @@ function Sidebar({
       className={`rs-sidebar ${open ? "is-open" : ""} ${collapsed ? "is-collapsed" : ""}`}
       id="main-navigation"
     >
-      <nav className="rs-nav" aria-label="Main navigation">
+      {/* The rail is a fixed-height scroll container. Without this the flex
+          column can shrink the nav to the viewport and clip its lower entries
+          instead of letting `.rs-sidebar` scroll. */}
+      <nav
+        className="rs-nav"
+        aria-label="Main navigation"
+        style={{ flex: "none" }}
+      >
         {navigation.map((item) => {
           const active = item.match(place);
+          // Only the visible leaf owns aria-current. When the rail is
+          // collapsed the children are hidden, so the section itself is the
+          // leaf and keeps the marker.
+          const selectedChild =
+            active && item.children && !collapsed
+              ? activeChild(item.children, place)
+              : undefined;
           const Icon = item.icon;
           return (
             <div
@@ -491,9 +517,7 @@ function Sidebar({
                 className="rs-nav-link"
                 to={item.to}
                 title={collapsed ? item.label : undefined}
-                aria-current={
-                  active && place.pathname === item.to ? "page" : undefined
-                }
+                aria-current={active && !selectedChild ? "page" : undefined}
               >
                 <Icon aria-hidden="true" />
                 <span>{item.label}</span>
@@ -502,7 +526,7 @@ function Sidebar({
               {active && item.children && !collapsed && (
                 <div className="rs-nav-children">
                   {item.children.map((child) => {
-                    const current = childActive(child, place);
+                    const current = child === selectedChild;
                     return (
                       <NavLink
                         key={child.to}
@@ -633,107 +657,118 @@ function AppShell() {
               </PageBody>
             )}
             <Suspense fallback={<LoadingIndicator />}>
-              <Routes>
-                <Route path="/login" element={<Navigate to="/" replace />} />
-                <Route path="/" element={<Dashboard />} />
-                <Route path="/youtube" element={<YouTube />} />
-                <Route path="/youtube/shows" element={<YouTubeShows />} />
-                <Route
-                  path="/youtube/downloads"
-                  element={<YouTubeDownloads />}
-                />
-                <Route path="/youtube/library" element={<YouTubeLibrary />} />
-                <Route
-                  path="/youtube/subscriptions"
-                  element={<YouTubeSubscriptions />}
-                />
-                <Route
-                  path="/movies"
-                  element={<Library key="movie" kind="movie" />}
-                />
-                <Route
-                  path="/series"
-                  element={<Library key="series" kind="series" />}
-                />
-                <Route
-                  path="/anime"
-                  element={<Library key="anime" kind="anime" />}
-                />
-                <Route path="/settings" element={<Settings />} />
-                <Route path="/settings/:section" element={<Settings />} />
-                <Route path="/requests" element={<AdminRequests />} />
-                <Route path="/accounts" element={<Accounts />} />
-                <Route path="/organization" element={<Organization />} />
-                <Route path="/jobs/:id" element={<JobMonitor />} />
-                <Route path="/indexers" element={<Indexers />} />
-                <Route path="/announces" element={<Announces />} />
-                <Route path="/import" element={<ExistingLibrary />} />
-                <Route path="/wanted" element={<Planning key="wanted" />} />
-                <Route
-                  path="/calendar"
-                  element={<Planning key="calendar" calendar />}
-                />
-                <Route path="/movies/:id" element={<ItemDetails />} />
-                <Route path="/setup" element={<Setup />} />
-                <Route path="/system" element={<SystemChecks />} />
-                <Route path="/diagnostics" element={<Diagnostics />} />
-                <Route path="/backups" element={<Backups />} />
-                <Route path="/storage" element={<Storage />} />
-                <Route path="/storage/insights" element={<StorageInsights />} />
-                <Route path="/download-clients" element={<DownloadClients />} />
-                <Route path="/metadata-refresh" element={<MetadataRefresh />} />
-                <Route path="/notifications" element={<Notifications />} />
-                <Route path="/api-keys" element={<APIKeys />} />
-                <Route path="/media-servers" element={<MediaServers />} />
-                <Route
-                  path="/language-profiles"
-                  element={<LanguageProfiles />}
-                />
-                <Route path="/series/:id" element={<Series />} />
-                <Route path="/music" element={<MusicLayout />}>
-                  <Route index element={<Music />} />
-                  <Route path="player" element={<MusicFullPlayer />} />
-                  <Route path="artists/:id" element={<MusicArtist />} />
-                  <Route path="albums/:id" element={<MusicAlbum />} />
-                  <Route path="import" element={<MusicImport />} />
-                  <Route path="server" element={<MusicServer />} />
-                  <Route path="discover" element={<MusicDiscover />} />
-                  <Route path="organize" element={<MusicOrganize />} />
-                  <Route path="wanted" element={<MusicWanted />} />
-                  <Route path="settings" element={<MusicSettings />} />
-                </Route>
-                <Route path="/search" element={<MovieSearch />} />
-                <Route path="/releases" element={<Releases />} />
-                <Route
-                  path="/releases/blacklist"
-                  element={<ReleaseBlacklist />}
-                />
-                <Route path="/duplicates" element={<Duplicates />} />
-                <Route path="/activity" element={<DownloadActivity />} />
-                <Route path="/torrents" element={<Torrents />} />
-                <Route path="/usenet" element={<Usenet />} />
-                <Route path="/watch-activity" element={<WatchActivity />} />
-                <Route path="/timeline" element={<Timeline />} />
-                <Route path="/automation" element={<Automation />} />
-                <Route path="/subtitles" element={<Subtitles />} />
-                <Route
-                  path="*"
-                  element={
-                    <PageBody>
-                      <EmptyState
-                        title="Page not found"
-                        actions={
-                          <Button asChild variant="soft">
-                            <Link to="/">Back to dashboard</Link>
-                          </Button>
-                        }
-                      >
-                        This address does not match a page in ReelScarey.
-                      </EmptyState>
-                    </PageBody>
-                  }
-                />
-              </Routes>
+              <PageErrorBoundary key={location.pathname}>
+                <Routes>
+                  <Route path="/login" element={<Navigate to="/" replace />} />
+                  <Route path="/" element={<Dashboard />} />
+                  <Route path="/youtube" element={<YouTube />} />
+                  <Route path="/youtube/shows" element={<YouTubeShows />} />
+                  <Route
+                    path="/youtube/downloads"
+                    element={<YouTubeDownloads />}
+                  />
+                  <Route path="/youtube/library" element={<YouTubeLibrary />} />
+                  <Route
+                    path="/youtube/subscriptions"
+                    element={<YouTubeSubscriptions />}
+                  />
+                  <Route
+                    path="/movies"
+                    element={<Library key="movie" kind="movie" />}
+                  />
+                  <Route
+                    path="/series"
+                    element={<Library key="series" kind="series" />}
+                  />
+                  <Route
+                    path="/anime"
+                    element={<Library key="anime" kind="anime" />}
+                  />
+                  <Route path="/settings" element={<Settings />} />
+                  <Route path="/settings/:section" element={<Settings />} />
+                  <Route path="/requests" element={<AdminRequests />} />
+                  <Route path="/accounts" element={<Accounts />} />
+                  <Route path="/organization" element={<Organization />} />
+                  <Route path="/jobs/:id" element={<JobMonitor />} />
+                  <Route path="/indexers" element={<Indexers />} />
+                  <Route path="/announces" element={<Announces />} />
+                  <Route path="/import" element={<ExistingLibrary />} />
+                  <Route path="/wanted" element={<Planning key="wanted" />} />
+                  <Route
+                    path="/calendar"
+                    element={<Planning key="calendar" calendar />}
+                  />
+                  <Route path="/movies/:id" element={<ItemDetails />} />
+                  <Route path="/setup" element={<Setup />} />
+                  <Route path="/system" element={<SystemChecks />} />
+                  <Route path="/diagnostics" element={<Diagnostics />} />
+                  <Route path="/backups" element={<Backups />} />
+                  <Route path="/storage" element={<Storage />} />
+                  <Route
+                    path="/storage/insights"
+                    element={<StorageInsights />}
+                  />
+                  <Route
+                    path="/download-clients"
+                    element={<DownloadClients />}
+                  />
+                  <Route
+                    path="/metadata-refresh"
+                    element={<MetadataRefresh />}
+                  />
+                  <Route path="/notifications" element={<Notifications />} />
+                  <Route path="/api-keys" element={<APIKeys />} />
+                  <Route path="/media-servers" element={<MediaServers />} />
+                  <Route
+                    path="/language-profiles"
+                    element={<LanguageProfiles />}
+                  />
+                  <Route path="/series/:id" element={<Series />} />
+                  <Route path="/music" element={<MusicLayout />}>
+                    <Route index element={<Music />} />
+                    <Route path="player" element={<MusicFullPlayer />} />
+                    <Route path="artists/:id" element={<MusicArtist />} />
+                    <Route path="albums/:id" element={<MusicAlbum />} />
+                    <Route path="import" element={<MusicImport />} />
+                    <Route path="server" element={<MusicServer />} />
+                    <Route path="discover" element={<MusicDiscover />} />
+                    <Route path="organize" element={<MusicOrganize />} />
+                    <Route path="wanted" element={<MusicWanted />} />
+                    <Route path="settings" element={<MusicSettings />} />
+                  </Route>
+                  <Route path="/search" element={<MovieSearch />} />
+                  <Route path="/releases" element={<Releases />} />
+                  <Route
+                    path="/releases/blacklist"
+                    element={<ReleaseBlacklist />}
+                  />
+                  <Route path="/duplicates" element={<Duplicates />} />
+                  <Route path="/activity" element={<DownloadActivity />} />
+                  <Route path="/torrents" element={<Torrents />} />
+                  <Route path="/usenet" element={<Usenet />} />
+                  <Route path="/watch-activity" element={<WatchActivity />} />
+                  <Route path="/timeline" element={<Timeline />} />
+                  <Route path="/automation" element={<Automation />} />
+                  <Route path="/subtitles" element={<Subtitles />} />
+                  <Route
+                    path="*"
+                    element={
+                      <PageBody>
+                        <EmptyState
+                          title="Page not found"
+                          actions={
+                            <Button asChild variant="soft">
+                              <Link to="/">Back to dashboard</Link>
+                            </Button>
+                          }
+                        >
+                          This address does not match a page in ReelScarey.
+                        </EmptyState>
+                      </PageBody>
+                    }
+                  />
+                </Routes>
+              </PageErrorBoundary>
             </Suspense>
           </main>
           <MediaWorkBanner />

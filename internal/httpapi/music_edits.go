@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"net/http"
 	"strings"
 
@@ -108,7 +109,7 @@ func (s *Server) musicEditApply(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "invalid_music", "Choose between 1 and 500 registered files and a reviewed plan.")
 		return
 	}
-	job, err := s.music.ApplyEditsWith(r.Context(), fileIDs, body.PlanHash, true, music.EditOverrides{Year: body.Year, Album: body.Album, Artist: body.Artist})
+	job, err := s.music.ApplyEditsWith(context.WithoutCancel(r.Context()), fileIDs, body.PlanHash, true, music.EditOverrides{Year: body.Year, Album: body.Album, Artist: body.Artist})
 	if err != nil {
 		s.musicError(w, err)
 		return

@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"math"
 	"path"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -70,7 +71,7 @@ WHERE NOT EXISTS (SELECT 1 FROM activity_events WHERE kind='title' AND object_id
 // shared worker goroutine, not a second daemon: Run must start exactly one.
 func (s *Service) RunMusic(ctx context.Context, logger *slog.Logger) {
 	for ctx.Err() == nil {
-		processed, err := s.ProcessMusic(ctx)
+		processed, err := s.safeProcessMusic(ctx, logger)
 		if err != nil && ctx.Err() == nil {
 			logger.Error("music download worker failed", "operation", "reconcile", "error", err)
 		}
@@ -87,6 +88,31 @@ func (s *Service) RunMusic(ctx context.Context, logger *slog.Logger) {
 	}
 }
 
+// safeProcessMusic keeps the music supervisor alive when a panic escapes claim
+// or the per-job bookkeeping. A panic while a job is in hand is converted by
+// runMusicWork into a normal error so the job is marked failed and released.
+func (s *Service) safeProcessMusic(ctx context.Context, logger *slog.Logger) (processed bool, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			logger.Error("music download worker panic", "operation", "reconcile", "panic", r, "stack", string(debug.Stack()))
+			processed, err = false, nil
+		}
+	}()
+	return s.ProcessMusic(ctx)
+}
+
+// runMusicWork isolates a panic from processMusic and turns it into a bounded
+// error the caller records through its normal failure path.
+func (s *Service) runMusicWork(ctx context.Context, j MusicJob) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Error("music download workflow panic", "job", j.ID, "panic", r, "stack", string(debug.Stack()))
+			err = problem("music_workflow_error", "The music workflow stopped after an unexpected failure. Check storage and integration settings, then retry.")
+		}
+	}()
+	return s.processMusic(ctx, j)
+}
+
 // ProcessMusic claims and advances at most one music download.
 func (s *Service) ProcessMusic(ctx context.Context) (bool, error) {
 	j, err := s.claimMusic(ctx)
@@ -101,6 +127,14 @@ func (s *Service) ProcessMusic(ctx context.Context) (bool, error) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
+		defer func() {
+			// A heartbeat panic must not leak the ticker goroutine or kill the
+			// process.
+			if r := recover(); r != nil {
+				slog.Error("music download worker heartbeat panic", "panic", r, "stack", string(debug.Stack()))
+				cancel()
+			}
+		}()
 		ticker := time.NewTicker(15 * time.Second)
 		defer ticker.Stop()
 		for {
@@ -115,7 +149,7 @@ func (s *Service) ProcessMusic(ctx context.Context) (bool, error) {
 			}
 		}
 	}()
-	err = s.processMusic(work, j)
+	err = s.runMusicWork(work, j)
 	cancel()
 	<-done
 

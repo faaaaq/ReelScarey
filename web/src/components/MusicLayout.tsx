@@ -3,6 +3,7 @@ import "./MusicNav.css";
 
 const links = [
   { to: "/music", label: "Library", end: true },
+  { to: "/music/player", label: "Player" },
   { to: "/music/import", label: "Import" },
   { to: "/music/wanted", label: "Wanted" },
   { to: "/music/discover", label: "Discover" },

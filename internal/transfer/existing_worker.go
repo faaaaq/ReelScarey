@@ -14,6 +14,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -55,7 +56,7 @@ func automaticMappingNote(ctx context.Context, tx *sql.Tx, fileID string) string
 
 func (s *Service) runLibrary(ctx context.Context, logger *slog.Logger) {
 	for ctx.Err() == nil {
-		processed, e := s.ProcessLibraryNext(ctx)
+		processed, e := s.safeProcessLibraryNext(ctx, logger)
 		if e != nil && ctx.Err() == nil {
 			logger.Error("library review worker failed", "error", e)
 		}
@@ -70,6 +71,33 @@ func (s *Service) runLibrary(ctx context.Context, logger *slog.Logger) {
 		case <-timer.C:
 		}
 	}
+}
+
+// safeProcessLibraryNext keeps the library supervisor alive when a panic
+// escapes the claim or its bookkeeping.
+func (s *Service) safeProcessLibraryNext(ctx context.Context, logger *slog.Logger) (processed bool, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			logger.Error("library review worker panic", "operation", "reconcile", "panic", r, "stack", string(debug.Stack()))
+			processed, err = false, nil
+		}
+	}()
+	return s.ProcessLibraryNext(ctx)
+}
+
+// runLibraryJob isolates a panic from the file/directory work and turns it
+// into a bounded error so the claimed scan is marked failed and released.
+func (s *Service) runLibraryJob(ctx context.Context, isFile bool, id, owner string) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Error("library review workflow panic", "job", id, "panic", r, "stack", string(debug.Stack()))
+			err = problem("library_workflow_error", "The library review stopped after an unexpected failure. Check media access and retry the scan.")
+		}
+	}()
+	if isFile {
+		return s.verifyExisting(ctx, id, owner)
+	}
+	return s.discoverDirectory(ctx, id, owner)
 }
 func (s *Service) ProcessLibraryNext(ctx context.Context) (bool, error) {
 	// Duplicate deletion takes the exclusive media gate internally so its
@@ -106,6 +134,14 @@ func (s *Service) ProcessLibraryNext(ctx context.Context) (bool, error) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
+		defer func() {
+			// A heartbeat panic must not leak the ticker goroutine or kill the
+			// process.
+			if r := recover(); r != nil {
+				slog.Error("library review worker heartbeat panic", "panic", r, "stack", string(debug.Stack()))
+				cancel()
+			}
+		}()
 		timer := time.NewTicker(15 * time.Second)
 		defer timer.Stop()
 		for {
@@ -126,11 +162,7 @@ func (s *Service) ProcessLibraryNext(ctx context.Context) (bool, error) {
 			}
 		}
 	}()
-	if isFile {
-		e = s.verifyExisting(work, id, owner)
-	} else {
-		e = s.discoverDirectory(work, id, owner)
-	}
+	e = s.runLibraryJob(work, isFile, id, owner)
 	cancel()
 	<-done
 	finish, stop := context.WithTimeout(context.Background(), 3*time.Second)
@@ -447,10 +479,11 @@ func (s *Service) verifyExisting(ctx context.Context, id, owner string) error {
 	if exists > 0 {
 		return problem("duplicate_file", "This file was already registered by another import. Reload its catalog details.")
 	}
-	// Recheck the anchored name immediately before the atomic database registration.
-	if e = segments(root, f.Path, false); e != nil {
-		return problem("source_changed", "The path changed before registration. Start a new scan.")
-	}
+	// The anchored path was re-checked before BeginTx. Keep only a cheap
+	// last-visible check here so the registration transaction does almost no
+	// filesystem I/O; this check proves the file was not replaced between
+	// verification and the atomic database insert. Registration records the
+	// existing path and never authorises a filesystem write.
 	latest, e := root.Lstat(filepath.FromSlash(f.Path))
 	if e != nil || !os.SameFile(info, latest) || latest.Size() != f.Size || latest.ModTime().UnixNano() != f.Mtime {
 		return problem("source_changed", "The file changed before registration. Start a new scan.")

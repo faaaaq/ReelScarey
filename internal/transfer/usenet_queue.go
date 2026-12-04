@@ -411,9 +411,10 @@ func (s *Service) activeUsenetJobs(ctx context.Context, ids []string) (bool, err
 // Submission is idempotent by content: the NZB checksum is claimed in a fenced
 // transaction before the client submission, so a repeated upload of the same
 // NZB returns the friendly duplicate problem instead of enqueueing a second
-// identical job. A failed submission releases the claim so a retry stays
-// possible, and stale claims older than a day are purged so a re-upload after
-// the queue job has run its course is not blocked forever.
+// identical job. Only a definitive client rejection releases the claim; an
+// uncertain submission keeps it so the same content is never queued twice.
+// Stale claims older than a day are purged so a re-upload after the queue job
+// has run its course is not blocked forever.
 func (s *Service) AddManualNZB(ctx context.Context, nzb []byte) (string, error) {
 	identity, e := NZBIdentity(nzb)
 	if e != nil {
@@ -447,9 +448,13 @@ func (s *Service) AddManualNZB(ctx context.Context, nzb []byte) (string, error) 
 	}
 	id, e := s.sab.Add(ctx, c, "reelscarey-manual-"+identity, nzb)
 	if e != nil {
-		// The submission was not accepted; release the identity claim so an
-		// explicit retry can submit again.
-		_, _ = s.db.ExecContext(context.WithoutCancel(ctx), `DELETE FROM usenet_manual_nzbs WHERE nzb_identity=?`, identity)
+		if definitiveAddRejection(e) {
+			// The client proved it did not accept the submission, so nothing is
+			// running remotely and an explicit retry may submit again. An
+			// uncertain result keeps the claim so the same content is never
+			// queued twice.
+			_, _ = s.db.ExecContext(context.WithoutCancel(ctx), `DELETE FROM usenet_manual_nzbs WHERE nzb_identity=?`, identity)
+		}
 		return "", e
 	}
 	return id, nil

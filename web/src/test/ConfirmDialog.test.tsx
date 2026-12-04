@@ -77,3 +77,31 @@ it("closes only after a successful confirm", async () => {
   await screen.findByRole("button", { name: "Run it" });
   expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
 });
+
+it("maps each tone to its shared button class", async () => {
+  const user = userEvent.setup();
+  const cases = [
+    { color: "red", className: "rs-btn-danger" },
+    { color: "orange", className: "rs-btn-attention" },
+    { color: "blue", className: undefined },
+  ] as const;
+  for (const { color, className } of cases) {
+    const { unmount } = render(
+      <ConfirmDialog
+        trigger={<button type="button">Open {color}</button>}
+        title="Apply change"
+        confirmLabel="Apply"
+        color={color}
+        onConfirm={() => undefined}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: `Open ${color}` }));
+    const confirm = await screen.findByRole("button", { name: "Apply" });
+    if (className) expect(confirm).toHaveClass(className);
+    else {
+      expect(confirm).not.toHaveClass("rs-btn-danger");
+      expect(confirm).not.toHaveClass("rs-btn-attention");
+    }
+    unmount();
+  }
+});

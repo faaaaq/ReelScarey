@@ -243,26 +243,15 @@ func (s *Service) runScan(ctx context.Context, id int64, roots []string, full bo
 			skipMessage = "Counting the audio files is unavailable; the progress bar is only approximate."
 		}
 	}
-	previous, registered := map[string]previousScanFile{}, map[string]bool{}
-	var prepareErr error
-	if !full {
-		previous, prepareErr = s.previousScanFiles(context.WithoutCancel(ctx))
-		if prepareErr == nil {
-			registered, prepareErr = s.registeredScanPaths(context.WithoutCancel(ctx))
-		}
-	}
 	_, _ = s.store.db.ExecContext(context.WithoutCancel(ctx), `UPDATE music_scans SET phase='scanning',progress_total=?,progress_done=0,message=?,error='',updated_at=unixepoch() WHERE id=? AND state<>'cancelled'`,
 		total, firstNonEmpty(skipMessage, "Scanning audio files."), id)
 	progress := &scanProgress{}
 	var walkErr error
-	if prepareErr != nil {
-		walkErr = prepareErr
-	}
 	for _, root := range roots {
 		if walkErr != nil {
 			break
 		}
-		if err := s.walkScan(ctx, id, root, progress, previous, registered); err != nil {
+		if err := s.walkScan(ctx, id, root, progress, full); err != nil {
 			walkErr = errors.Join(walkErr, fmt.Errorf("%s: %w", root, err))
 			if errors.Is(err, errScanCancelled) || errors.Is(err, context.Canceled) {
 				break
@@ -416,57 +405,47 @@ type previousScanFile struct {
 	TrackID    sql.NullInt64
 }
 
-// previousScanFiles loads the newest observation for each relative path. It is
-// keyed by path because a rescan must compare the file's evidence with the
-// observation that was actually seen before, including matched-but-unregistered
-// files. The nanosecond mtime comes from the saved verification snapshot so a
-// change within the same second is still detected.
-func (s *Service) previousScanFiles(ctx context.Context) (map[string]previousScanFile, error) {
-	rows, err := s.store.db.QueryContext(ctx, `SELECT f.id,f.relative_path,f.size_bytes,f.modified_at,f.verification_json,f.tag_json,f.state,f.artist_id,f.album_id,f.track_id
-		FROM music_scan_files f
-		JOIN (SELECT relative_path,MAX(id) AS id FROM music_scan_files GROUP BY relative_path) latest ON latest.id=f.id`)
-	if err != nil {
-		return nil, err
+// scanPathRegistered reports whether one relative path already has a
+// registered catalog row. Comparing the path in SQL keeps a large library from
+// loading every registered path into memory before the walk starts.
+func (s *Service) scanPathRegistered(ctx context.Context, relative string) (bool, error) {
+	var registered bool
+	if err := s.store.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM music_files WHERE relative_path=?)`, relative).Scan(&registered); err != nil {
+		return false, err
 	}
-	defer rows.Close()
-	out := map[string]previousScanFile{}
-	for rows.Next() {
-		var path, verification, tagJSON string
-		var item previousScanFile
-		if err := rows.Scan(&item.ID, &path, &item.SizeBytes, &item.ModifiedAt, &verification, &tagJSON, &item.State, &item.ArtistID, &item.AlbumID, &item.TrackID); err != nil {
-			return nil, err
-		}
-		var snapshot filecheck.Snapshot
-		if json.Unmarshal([]byte(verification), &snapshot) == nil {
-			item.MtimeNano = snapshot.Mtime
-		}
-		var tags AudioTags
-		if json.Unmarshal([]byte(tagJSON), &tags) == nil {
-			item.TagVersion = tags.Version
-		}
-		out[path] = item
-	}
-	return out, rows.Err()
+	return registered, nil
 }
 
-func (s *Service) registeredScanPaths(ctx context.Context) (map[string]bool, error) {
-	rows, err := s.store.db.QueryContext(ctx, `SELECT relative_path FROM music_files`)
+// previousScanFileFor loads the newest observation for one relative path. It is
+// the on-demand equivalent of a whole-library preload: a rescan compares the
+// file's evidence with the observation that was actually seen before, including
+// matched-but-unregistered files, while at most one verification/tag document
+// is held in memory. The nanosecond mtime comes from the saved verification
+// snapshot so a change within the same second is still detected.
+func (s *Service) previousScanFileFor(ctx context.Context, relative string) (previousScanFile, bool, error) {
+	var item previousScanFile
+	var verification, tagJSON string
+	err := s.store.db.QueryRowContext(ctx, `SELECT f.id,f.size_bytes,f.modified_at,f.verification_json,f.tag_json,f.state,f.artist_id,f.album_id,f.track_id
+		FROM music_scan_files f WHERE f.relative_path=? ORDER BY f.id DESC LIMIT 1`, relative).
+		Scan(&item.ID, &item.SizeBytes, &item.ModifiedAt, &verification, &tagJSON, &item.State, &item.ArtistID, &item.AlbumID, &item.TrackID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return previousScanFile{}, false, nil
+	}
 	if err != nil {
-		return nil, err
+		return previousScanFile{}, false, err
 	}
-	defer rows.Close()
-	out := map[string]bool{}
-	for rows.Next() {
-		var path string
-		if err := rows.Scan(&path); err != nil {
-			return nil, err
-		}
-		out[path] = true
+	var snapshot filecheck.Snapshot
+	if json.Unmarshal([]byte(verification), &snapshot) == nil {
+		item.MtimeNano = snapshot.Mtime
 	}
-	return out, rows.Err()
+	var tags AudioTags
+	if json.Unmarshal([]byte(tagJSON), &tags) == nil {
+		item.TagVersion = tags.Version
+	}
+	return item, true, nil
 }
 
-func (s *Service) walkScan(ctx context.Context, id int64, root string, progress *scanProgress, previous map[string]previousScanFile, registered map[string]bool) error {
+func (s *Service) walkScan(ctx context.Context, id int64, root string, progress *scanProgress, full bool) error {
 	absRoot := filepath.Join(s.mediaDir, filepath.FromSlash(root))
 	info, err := os.Lstat(absRoot)
 	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
@@ -526,8 +505,19 @@ func (s *Service) walkScan(ctx context.Context, id int64, root string, progress 
 		relative = filepath.ToSlash(relative)
 		progress.current = relative
 		size, modified, nano := info.Size(), info.ModTime().Unix(), info.ModTime().UnixNano()
-		isRegistered := registered[relative]
-		if prev, ok := previous[relative]; ok {
+		// A full scan re-probes every eligible file and needs neither the saved
+		// observation nor the registered set, so it skips both point lookups.
+		isRegistered := false
+		prev, found := previousScanFile{}, false
+		if !full {
+			if isRegistered, e = s.scanPathRegistered(ctx, relative); e != nil {
+				return e
+			}
+			if prev, found, e = s.previousScanFileFor(ctx, relative); e != nil {
+				return e
+			}
+		}
+		if found {
 			unchanged := prev.SizeBytes == size && (prev.MtimeNano == nano || (prev.MtimeNano == 0 && prev.ModifiedAt == modified))
 			if unchanged {
 				if isRegistered {

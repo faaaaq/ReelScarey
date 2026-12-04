@@ -15,6 +15,52 @@
   flex: 1;
 }
 
+/* Music settings: a responsive grid keeps each label on its own line above a
+   full-width control, so a narrow window wraps the label text instead of
+   squeezing the control or the Save button. */
+.mus-settings-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 14px 18px;
+  align-items: start;
+  max-width: 920px;
+  margin-bottom: 14px;
+}
+
+.mus-settings-form > label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  font-size: 0.9rem;
+  font-weight: 400;
+  line-height: 1.35;
+}
+
+.mus-settings-form > label > .mus-field-label {
+  font-weight: 600;
+}
+
+.mus-settings-form > label > select,
+.mus-settings-form > label > .rt-TextFieldRoot,
+.mus-settings-form > label > .rt-TextFieldRoot input {
+  width: 100%;
+  min-width: 0;
+  font-weight: 400;
+}
+
+.mus-settings-form-span,
+.mus-settings-form-actions {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.mus-settings-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-start;
+}
+
 .mus-candidate-download {
   margin-top: 8px;
 }

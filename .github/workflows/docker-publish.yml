@@ -20,19 +20,58 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # ---- verification gate: nothing publishes until this passes ----
+  verify:
+    # Runs for branch pushes, v* tags and manual dispatches alike, so a tag
+    # publish can never skip the Go/frontend checks.
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      # The Go binary embeds web/dist, so build the frontend first.
+      - name: Frontend format, typecheck, tests and build
+        run: cd web && npm ci && npm run format:check && npm run check && npm test && npm run build
+
+      - name: Check Go formatting
+        run: gofmt -l . | tee /tmp/unfmt.txt; test ! -s /tmp/unfmt.txt
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Build
+        run: go build ./...
+
+      - name: Go test suite
+        run: go test ./...
+
   # ---- amd64 leg ----
   publish:
     if: github.ref == 'refs/heads/codex/foundation' || startsWith(github.ref, 'refs/tags/v')
+    needs: verify
     # Keep publishing independent of the runner used for application checks.
     runs-on: ${{ vars.REELSCAREY_PUBLISH_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 120
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Read application version
         id: version
@@ -45,24 +84,24 @@ jobs:
           echo "value=$value" >> "$GITHUB_OUTPUT"
 
       - name: Login to Docker Hub
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           username: ${{ vars.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Build the release candidate
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           load: true
           platforms: linux/amd64
           tags: reelscarey:release-test
-          # A branch push publishes only after the image stage runs the full Go
-          # suite itself, so a failing `go test` cannot ship `latest`. Release
-          # tags skip the repeat because they are cut after the checks pass.
+          # The `verify` job gates every trigger, and the image stage also runs
+          # the full Go suite itself, so a failing `go test` cannot ship
+          # `latest`. Tags run it too: there is no unchecked publish path.
           build-args: |
             VERSION=${{ steps.version.outputs.value }}
-            RUN_GO_TESTS=${{ startsWith(github.ref, 'refs/tags/v') && '0' || '1' }}
+            RUN_GO_TESTS=1
           provenance: false
           sbom: false
           cache-from: type=gha,scope=reelscarey-publish
@@ -79,7 +118,7 @@ jobs:
 
       - name: Build and push the amd64 image (digest)
         id: build
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           push: true
@@ -89,7 +128,7 @@ jobs:
           outputs: type=image,name=docker.io/${{ vars.DOCKERHUB_USERNAME }}/reelscarey,push-by-digest=true
           build-args: |
             VERSION=${{ steps.version.outputs.value }}
-            RUN_GO_TESTS=${{ startsWith(github.ref, 'refs/tags/v') && '0' || '1' }}
+            RUN_GO_TESTS=1
           cache-from: type=gha,scope=reelscarey-publish
           cache-to: type=gha,mode=max,scope=reelscarey-publish,ignore-error=true
           provenance: mode=max
@@ -105,7 +144,7 @@ jobs:
           printf '%s\n' "${{ steps.build.outputs.digest }}" > "${{ runner.temp }}/digests/amd64"
 
       - name: Upload amd64 digest
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: digests-amd64
           path: ${{ runner.temp }}/digests/*
@@ -125,6 +164,7 @@ jobs:
   # ---- arm64 leg (GitHub-hosted native runner; public repo = free) ----
   publish-arm64:
     if: github.ref == 'refs/heads/codex/foundation' || startsWith(github.ref, 'refs/tags/v')
+    needs: verify
     # Native arm64 build and runtime acceptance on a hosted ARM runner.
     # No QEMU/binfmt is involved anywhere: each architecture builds natively,
     # so the former "arm64 was never executed in CI" gap is closed.
@@ -133,10 +173,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Read application version
         id: version
@@ -149,23 +189,23 @@ jobs:
           echo "value=$value" >> "$GITHUB_OUTPUT"
 
       - name: Login to Docker Hub
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           username: ${{ vars.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Build the arm64 release candidate
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           load: true
           platforms: linux/arm64
           tags: reelscarey:arm-release-test
-          # Branch pushes skip the Go suite here: the same commit already ran
-          # the full suite natively on amd64 (this workflow's candidate build
-          # with RUN_GO_TESTS=1, plus checks CI including -race). On v* tags
-          # the suite runs once natively on arm64 as release evidence. The
-          # binary itself is identical either way.
+          # Branch pushes skip the repeated Go suite here: the `verify` job in
+          # this workflow already ran `go test ./...` for the exact commit, the
+          # amd64 candidate build runs it again, and CI adds the bounded race
+          # suite. On v* tags the suite also runs natively on arm64 as release
+          # evidence. The binary itself is identical either way.
           build-args: |
             VERSION=${{ steps.version.outputs.value }}
             RUN_GO_TESTS=${{ startsWith(github.ref, 'refs/tags/v') && '1' || '0' }}
@@ -222,7 +262,7 @@ jobs:
 
       - name: Build and push the arm64 image (digest)
         id: build
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           push: true
@@ -246,7 +286,7 @@ jobs:
           printf '%s\n' "${{ steps.build.outputs.digest }}" > "${{ runner.temp }}/digests/arm64"
 
       - name: Upload arm64 digest
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: digests-arm64
           path: ${{ runner.temp }}/digests/*
@@ -271,10 +311,10 @@ jobs:
       - name: Checkout repository
         # Only the version read (for the v* tag naming) needs the repo; it
         # also fixes the missing-file failure observed on run 43592934788.
-        uses: actions/checkout@v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Download per-architecture digests
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: digests-*
           path: ${{ runner.temp }}/digests
@@ -317,10 +357,10 @@ jobs:
           echo "value=$tags" >> "$GITHUB_OUTPUT"
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Login to Docker Hub
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           username: ${{ vars.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}

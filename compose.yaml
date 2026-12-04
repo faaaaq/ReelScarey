@@ -43,7 +43,8 @@ services:
       REELSCAREY_PUBLIC_URL: ${REELSCAREY_PUBLIC_URL:-}
       REELSCAREY_LOG_LEVEL: ${REELSCAREY_LOG_LEVEL:-info}
       # Optional shared TMDb Read Access Token (see README.md). Leave unset to
-      # require each administrator to save a token in Settings.
+      # require each administrator to save a token in Settings. A token set
+      # here is visible to anyone who can run `docker inspect`; prefer Settings.
       REELSCAREY_TMDB_TOKEN: ${REELSCAREY_TMDB_TOKEN:-}
       # Optional extra read-only file-browser roots as a JSON object
       # (see README.md).

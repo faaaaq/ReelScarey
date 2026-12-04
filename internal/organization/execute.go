@@ -161,7 +161,19 @@ func (s *Service) execute(ctx context.Context, p *Plan) error {
 		if e = s.savePhase(ctx, p, "published"); e != nil {
 			return e
 		}
-		// Recheck all content and metadata after publication, before references move.
+		// Verify all published content and metadata before taking the write
+		// transaction, so whole-file hashing never holds the app-wide write lock.
+		for _, v := range allFiles(*p) {
+			if e = checkSource(ctx, root, v, true); e != nil {
+				return e
+			}
+			if e = s.checkOutput(ctx, root, s.db, p.ID, v); e != nil {
+				return e
+			}
+		}
+		// Re-check cheap identity facts inside the transaction before references
+		// move, so a file or destination replaced after the content check still
+		// aborts the plan.
 		tx, e = s.db.BeginTx(ctx, nil)
 		if e != nil {
 			return e
@@ -171,10 +183,10 @@ func (s *Service) execute(ctx context.Context, p *Plan) error {
 			return e
 		}
 		for _, v := range allFiles(*p) {
-			if e = checkSource(ctx, root, v, true); e != nil {
+			if e = checkSource(ctx, root, v, false); e != nil {
 				return e
 			}
-			if e = s.checkOutput(ctx, root, tx, p.ID, v); e != nil {
+			if e = s.checkOutputCheap(ctx, root, tx, p.ID, v); e != nil {
 				return e
 			}
 		}
@@ -303,6 +315,40 @@ func (s *Service) checkOutput(ctx context.Context, root *os.Root, q query, planI
 		return e
 	}
 	if !info.Mode().IsRegular() || info.Size() != v.Size || h != v.SHA {
+		return problem("destination_changed", "A published destination changed and was retained for review.")
+	}
+	return nil
+}
+
+// checkOutputCheap re-verifies only the identity and size of a published
+// destination. Full content hashing happens before the write transaction; this
+// check inside the transaction catches a destination replaced or resized after
+// that verification without holding the app-wide write lock for a hash.
+func (s *Service) checkOutputCheap(ctx context.Context, root *os.Root, q query, planID string, v Companion) error {
+	var saved string
+	if e := q.QueryRowContext(ctx, `SELECT identity FROM organization_outputs WHERE plan_id=? AND destination=?`, planID, v.Destination).Scan(&saved); e != nil {
+		return e
+	}
+	if e := segments(root, v.Destination, false); e != nil {
+		return e
+	}
+	f, e := root.Open(filepath.FromSlash(v.Destination))
+	if e != nil {
+		return e
+	}
+	defer f.Close()
+	actual, e := identity(f)
+	if e != nil {
+		return e
+	}
+	if saved == "" || actual != saved {
+		return problem("destination_changed", "A published destination was replaced and was retained for review.")
+	}
+	info, e := f.Stat()
+	if e != nil {
+		return e
+	}
+	if !info.Mode().IsRegular() || info.Size() != v.Size {
 		return problem("destination_changed", "A published destination changed and was retained for review.")
 	}
 	return nil

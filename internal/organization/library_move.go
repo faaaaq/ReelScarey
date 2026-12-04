@@ -207,9 +207,6 @@ func (s *Service) validateLibraryMove(ctx context.Context, root *os.Root, q quer
 	if err != nil {
 		return err
 	}
-	if c.Revision != p.ConfigRevision {
-		return problem("revision_conflict", "Library settings changed after review. Create a new review.")
-	}
 	library, ok := findLibrary(c, p.LibraryMove.Key)
 	if !ok {
 		return problem("revision_conflict", "This library no longer exists.")
@@ -218,6 +215,36 @@ func (s *Service) validateLibraryMove(ctx context.Context, root *os.Root, q quer
 	// both the pre-rename and post-rename checks expect it unchanged.
 	if !strings.EqualFold(library.Folder, p.LibraryMove.From) {
 		return problem("revision_conflict", "This library's folder changed after review. Create a new review.")
+	}
+	// Before the rename, a settings change is unrelated state we must not apply
+	// against. After our own rename, the folder on disk and its reviewed
+	// identity prove this plan already moved it, so a settings revision bump
+	// (for example an unrelated scan-root edit) must not strand the plan. The
+	// admission check also arrives here with moved=false, so it recognises the
+	// same completed rename from the reviewed destination identity.
+	if !moved && c.Revision != p.ConfigRevision {
+		source, err := folderExists(root, p.LibraryMove.From)
+		if err != nil {
+			return err
+		}
+		destination, err := folderExists(root, p.LibraryMove.To)
+		if err != nil {
+			return err
+		}
+		if source || !destination {
+			return problem("revision_conflict", "Library settings changed after review. Create a new review.")
+		}
+		moved = true
+	}
+	if moved {
+		for _, other := range c.Libraries {
+			if other.Key == p.LibraryMove.Key {
+				continue
+			}
+			if rootsOverlap(other.Folder, p.LibraryMove.To) {
+				return problem("revision_conflict", "Another library now uses the destination folder. Create a new review.")
+			}
+		}
 	}
 	source, destination := p.LibraryMove.From, p.LibraryMove.To
 	// The data lives in the source before the rename and in the destination

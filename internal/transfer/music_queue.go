@@ -1,6 +1,7 @@
 package transfer
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -218,6 +219,19 @@ func (s *Service) QueueMusicGuarded(ctx context.Context, albumID int64, releaseI
 
 	// ---- Lock: write reservation ----
 	s.configMu.Lock()
+	// Re-read the selected client after the payload fetch and refuse a job
+	// whose default, credentials or client revision changed mid-fetch. The
+	// captured selection is validated again inside the reservation transaction
+	// so a change between this read and the insert is also refused.
+	current, e := s.downloadConfig(ctx, protocol)
+	if e != nil {
+		s.configMu.Unlock()
+		return MusicJob{}, e
+	}
+	if current.profileKey != client.profileKey || current.profileRevision != client.profileRevision || current.defaultsRevision != client.defaultsRevision || !bytes.Equal(current.ciphertext, client.ciphertext) {
+		s.configMu.Unlock()
+		return MusicJob{}, clientChanged()
+	}
 	id := ID()
 	save := path.Join(client.DownloadPath, "ReelScarey", id)
 	tag := "reelscarey-" + id
@@ -233,6 +247,10 @@ func (s *Service) QueueMusicGuarded(ctx context.Context, albumID int64, releaseI
 		return MusicJob{}, e
 	}
 	defer tx.Rollback()
+	if e = validateSelectedClient(ctx, tx, client); e != nil {
+		s.configMu.Unlock()
+		return MusicJob{}, e
+	}
 	if guard != nil {
 		if e = guard(ctx, tx); e != nil {
 			s.configMu.Unlock()
@@ -250,8 +268,11 @@ func (s *Service) QueueMusicGuarded(ctx context.Context, albumID int64, releaseI
 		s.configMu.Unlock()
 		return MusicJob{}, problem("duplicate_music_download", "A music download already tracks this album or release. Resolve or stop tracking it before submitting again.")
 	}
+	// The attempt flag is set with the reservation: a crash after a confirmed
+	// but unrecorded submission must reconcile the visible client job instead
+	// of resubmitting it. Only a definitive client rejection clears the flag.
 	if _, e = tx.ExecContext(ctx, `INSERT INTO music_downloads(id,album_id,release_id,title,info_hash,protocol,client_key,client_kind,client_label,client_download_root,client_local_folder,save_path,root,indexer_name,state,next_run,created_at,updated_at,indexer_public,client_url,submission_attempted)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,'submitting',?,?,?,?,?,0)`,
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,'submitting',?,?,?,?,?,1)`,
 		id, albumID, releaseID, v.Title, hash, protocol, client.profileKey, client.kind, client.label,
 		client.DownloadPath, client.LocalFolder, save, root, v.IndexerName, now+60, now, now, indexerPublic, client.URL); e != nil {
 		s.configMu.Unlock()
@@ -354,16 +375,18 @@ func (s *Service) CancelMusic(ctx context.Context, id string) error {
 	return nil
 }
 
-// RetryMusic re-arms a blocked or failed music download. Submission state is
-// never fabricated here: a retry only makes the worker reconcile the client
-// again or resume polling its existing import job.
+// RetryMusic re-arms a blocked or failed music download. Automatic worker
+// paths remain reconcile-only: an explicit owner retry is the only way to
+// authorise a resubmission, so it clears submission_attempted. If the client
+// does show the item, the worker sets the flag back to 1 without submitting
+// again; if it is genuinely absent, the saved selection may be submitted once.
 func (s *Service) RetryMusic(ctx context.Context, id string) error {
 	s.configMu.Lock()
 	defer s.configMu.Unlock()
 	if _, e := s.MusicJob(ctx, id); e != nil {
 		return e
 	}
-	result, e := s.db.ExecContext(ctx, `UPDATE music_downloads SET state=CASE WHEN import_job_id IS NULL THEN 'downloading' ELSE 'importing' END,attempts=0,next_run=0,error='',lease_owner='',lease_until=0,updated_at=unixepoch() WHERE id=? AND state IN ('blocked','failed') AND lease_until<unixepoch()`, id)
+	result, e := s.db.ExecContext(ctx, `UPDATE music_downloads SET state=CASE WHEN import_job_id IS NULL THEN 'downloading' ELSE 'importing' END,attempts=0,next_run=0,error='',submission_attempted=0,lease_owner='',lease_until=0,updated_at=unixepoch() WHERE id=? AND state IN ('blocked','failed') AND lease_until<unixepoch()`, id)
 	if e != nil {
 		return e
 	}

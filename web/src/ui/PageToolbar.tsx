@@ -100,6 +100,11 @@ export function ToolbarSeparator() {
 type ToolbarButtonProps = {
   icon: IconType;
   label: string;
+  /**
+   * Shorter visible label for narrow screens. The full label remains the
+   * accessible name, so the button never loses its identity when shortened.
+   */
+  shortLabel?: string;
   /** Spins the icon while an operation is running. */
   spinning?: boolean;
   active?: boolean;
@@ -111,11 +116,23 @@ type ToolbarButtonProps = {
 /** Icon-over-label action. Forwards refs so it can be a Radix trigger. */
 export const ToolbarButton = forwardRef<HTMLButtonElement, ToolbarButtonProps>(
   function ToolbarButton(
-    { icon: Icon, label, spinning, active, danger, to, className, ...rest },
+    {
+      icon: Icon,
+      label,
+      shortLabel,
+      spinning,
+      active,
+      danger,
+      to,
+      className,
+      ...rest
+    },
     ref,
   ) {
+    const short = shortLabel && shortLabel !== label ? shortLabel : undefined;
     const classes = [
       "rs-toolbar-button",
+      short ? "has-short-label" : "",
       active ? "is-active" : "",
       danger ? "is-danger" : "",
       className ?? "",
@@ -129,12 +146,22 @@ export const ToolbarButton = forwardRef<HTMLButtonElement, ToolbarButtonProps>(
           aria-hidden="true"
           className={spinning ? "rs-spin" : undefined}
         />
-        <span>{label}</span>
+        <span className="rs-toolbar-label">{label}</span>
+        {short && (
+          <span className="rs-toolbar-label-short" aria-hidden="true">
+            {short}
+          </span>
+        )}
       </>
     );
     if (to && !rest.disabled)
       return (
-        <Link className={classes} to={to} title={rest.title}>
+        <Link
+          className={classes}
+          to={to}
+          title={rest.title}
+          aria-label={rest["aria-label"] ?? label}
+        >
           {content}
         </Link>
       );
@@ -143,6 +170,7 @@ export const ToolbarButton = forwardRef<HTMLButtonElement, ToolbarButtonProps>(
         ref={ref}
         type="button"
         className={classes}
+        aria-label={short ? label : undefined}
         aria-pressed={active === undefined ? undefined : active}
         {...rest}
       >

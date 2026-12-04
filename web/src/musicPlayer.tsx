@@ -126,10 +126,11 @@ function restorePlayer(storageKeys: {
             ),
         );
         const restoredIndex =
+          typeof value.index === "number" &&
           Number.isInteger(value.index) &&
-          (value.index as number) >= 0 &&
-          (value.index as number) < completeQueue.length
-            ? (value.index as number)
+          value.index >= 0 &&
+          value.index < completeQueue.length
+            ? value.index
             : -1;
         const windowed =
           completeQueue.length > PERSISTED_QUEUE_LIMIT && restoredIndex >= 0;
@@ -1142,28 +1143,31 @@ export function MusicPlayerProvider({
   };
   const actions = useMemo<PlayerActions>(
     () => ({
+      // The ref is assigned during every render before consumers can call an
+      // action; the optional call keeps the invariant explicit without a
+      // non-null assertion.
       play: (track, requestedQueue) =>
-        actionsRef.current!.play(track, requestedQueue),
-      playShuffled: (items) => actionsRef.current!.playShuffled(items),
+        actionsRef.current?.play(track, requestedQueue),
+      playShuffled: (items) => actionsRef.current?.playShuffled(items),
       enqueue: (track, playNext) =>
-        actionsRef.current!.enqueue(track, playNext),
-      playAt: (requestedIndex) => actionsRef.current!.playAt(requestedIndex),
+        actionsRef.current?.enqueue(track, playNext),
+      playAt: (requestedIndex) => actionsRef.current?.playAt(requestedIndex),
       removeAt: (requestedIndex) =>
-        actionsRef.current!.removeAt(requestedIndex),
-      moveQueueItem: (from, to) => actionsRef.current!.moveQueueItem(from, to),
-      clearQueue: () => actionsRef.current!.clearQueue(),
-      toggleShuffle: () => actionsRef.current!.toggleShuffle(),
-      cycleRepeat: () => actionsRef.current!.cycleRepeat(),
-      retry: () => actionsRef.current!.retry(),
-      reloadStreamQuality: () => actionsRef.current!.reloadStreamQuality(),
-      toggle: () => actionsRef.current!.toggle(),
-      next: () => actionsRef.current!.next(),
-      previous: () => actionsRef.current!.previous(),
-      stop: () => actionsRef.current!.stop(),
-      seek: (seconds) => actionsRef.current!.seek(seconds),
+        actionsRef.current?.removeAt(requestedIndex),
+      moveQueueItem: (from, to) => actionsRef.current?.moveQueueItem(from, to),
+      clearQueue: () => actionsRef.current?.clearQueue(),
+      toggleShuffle: () => actionsRef.current?.toggleShuffle(),
+      cycleRepeat: () => actionsRef.current?.cycleRepeat(),
+      retry: () => actionsRef.current?.retry(),
+      reloadStreamQuality: () => actionsRef.current?.reloadStreamQuality(),
+      toggle: () => actionsRef.current?.toggle(),
+      next: () => actionsRef.current?.next(),
+      previous: () => actionsRef.current?.previous(),
+      stop: () => actionsRef.current?.stop(),
+      seek: (seconds) => actionsRef.current?.seek(seconds),
       changeVolume: (nextVolume) =>
-        actionsRef.current!.changeVolume(nextVolume),
-      toggleMute: () => actionsRef.current!.toggleMute(),
+        actionsRef.current?.changeVolume(nextVolume),
+      toggleMute: () => actionsRef.current?.toggleMute(),
     }),
     [],
   );

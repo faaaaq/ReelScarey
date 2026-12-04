@@ -347,6 +347,7 @@ export function Planning({ calendar = false }: { calendar?: boolean }) {
               <ToolbarButton
                 icon={Film}
                 label="Search movies"
+                shortLabel="Movies"
                 title="Search every missing monitored movie now"
                 disabled={bulk.state.status === "running"}
                 onClick={() => setScope("movie")}
@@ -354,6 +355,7 @@ export function Planning({ calendar = false }: { calendar?: boolean }) {
               <ToolbarButton
                 icon={Tv}
                 label="Search episodes"
+                shortLabel="Episodes"
                 title="Search every missing monitored TV episode now"
                 disabled={bulk.state.status === "running"}
                 onClick={() => setScope("series")}
@@ -405,6 +407,7 @@ export function Planning({ calendar = false }: { calendar?: boolean }) {
           <ToolbarMenu
             icon={Clapperboard}
             label="Type"
+            shortLabel="Type"
             menuLabel="Media type"
             value={params.get("kind") ?? "all"}
             options={[
@@ -417,6 +420,7 @@ export function Planning({ calendar = false }: { calendar?: boolean }) {
           <ToolbarMenu
             icon={Eye}
             label="Monitored"
+            shortLabel="Monitor"
             menuLabel="Monitoring filter"
             value={params.get("monitored") ?? "monitored"}
             options={[

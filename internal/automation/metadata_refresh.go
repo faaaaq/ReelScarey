@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -249,6 +250,15 @@ func (s *MetadataRefresher) ProcessQueued(ctx context.Context) (bool, error) {
 	return true, nil
 }
 
+// failPanickedMetadata releases the schedule lease and schedules the same
+// bounded one-hour retry the normal attention state uses. Without a next_run
+// the schedule stayed paused indefinitely even though the run was flagged.
+func (s *MetadataRefresher) failPanickedMetadata(owner string, revision int) {
+	finish, stop := context.WithTimeout(context.Background(), 3*time.Second)
+	defer stop()
+	_, _ = s.db.ExecContext(finish, `UPDATE metadata_refresh_schedule SET state='attention',message='The metadata heartbeat stopped unexpectedly; the schedule will retry in one hour.',next_run=?,lease_owner='',lease_until=0 WHERE id=1 AND lease_owner=? AND revision=?`, time.Now().Unix()+3600, owner, revision)
+}
+
 func (s *MetadataRefresher) ProcessNext(ctx context.Context) (bool, error) {
 	owner := transfer.ID()
 	now := time.Now().Unix()
@@ -263,25 +273,17 @@ func (s *MetadataRefresher) ProcessNext(ctx context.Context) (bool, error) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		tick := time.NewTicker(15 * time.Second)
-		defer tick.Stop()
-		for {
-			select {
-			case <-work.Done():
-				return
-			case <-tick.C:
-				r, e := s.db.ExecContext(work, `UPDATE metadata_refresh_schedule SET lease_until=? WHERE id=1 AND lease_owner=? AND revision=?`, time.Now().Unix()+60, owner, p.Revision)
-				if e != nil {
-					cancel()
-					return
-				}
-				n, _ := r.RowsAffected()
-				if n != 1 {
-					cancel()
-					return
-				}
+		jobHeartbeat(work, cancel, 15*time.Second, func() { s.failPanickedMetadata(owner, p.Revision) }, func(ctx context.Context) error {
+			r, e := s.db.ExecContext(ctx, `UPDATE metadata_refresh_schedule SET lease_until=? WHERE id=1 AND lease_owner=? AND revision=?`, time.Now().Unix()+60, owner, p.Revision)
+			if e != nil {
+				return e
 			}
-		}
+			n, _ := r.RowsAffected()
+			if n != 1 {
+				return ErrLease
+			}
+			return nil
+		})
 	}()
 	defer func() { cancel(); <-done }()
 	rows, e := s.db.QueryContext(work, `SELECT id FROM media_items WHERE tmdb_id<>0 AND id>? AND (?=0 OR monitored=1) ORDER BY id LIMIT ?`, p.Cursor, p.OnlyMonitored, p.Batch)
@@ -378,7 +380,12 @@ func (s *MetadataRefresher) refreshItem(ctx context.Context, id int64, full bool
 		fresh.Movie = series.Movie
 		fresh.Series = &series
 		cursor := -1
-		_ = s.db.QueryRowContext(ctx, `SELECT season_cursor FROM metadata_refresh_state WHERE media_id=?`, id).Scan(&cursor)
+		// A missing state row is a fresh title and legitimately starts at -1.
+		// Any other error must abort this pass: silently restarting the season
+		// rotation from -1 would refetch seasons and overwrite the saved cursor.
+		if e := s.db.QueryRowContext(ctx, `SELECT season_cursor FROM metadata_refresh_state WHERE media_id=?`, id).Scan(&cursor); e != nil && !errors.Is(e, sql.ErrNoRows) {
+			return fmt.Errorf("read metadata refresh cursor for media %d: %w", id, e)
+		}
 		eligible := []int{}
 		for _, v := range show.Seasons {
 			if item.TMDbID < 0 || v.LoadedAt != "" || (v.Monitored && v.AirDate != "" && v.AirDate <= time.Now().AddDate(0, 0, 90).Format(time.DateOnly)) {

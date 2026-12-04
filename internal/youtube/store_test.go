@@ -141,8 +141,8 @@ func TestJobsFiltersAndCounts(t *testing.T) {
 		t.Fatal(e)
 	}
 	items, counts, e = s.JobsFiltered(ctx, JobsFilter{})
-	if e != nil || counts.Completed != 1 || counts.Failed != 0 {
-		t.Fatal("completed counts are wrong", counts, e)
+	if e != nil || len(items) != 3 || counts.Completed != 1 || counts.Failed != 0 {
+		t.Fatal("completed counts are wrong", items, counts, e)
 	}
 	if _, _, e = s.JobsFiltered(ctx, JobsFilter{States: []string{"bogus"}}); !errors.Is(e, ErrInput) {
 		t.Fatal("an unknown state must be refused", e)

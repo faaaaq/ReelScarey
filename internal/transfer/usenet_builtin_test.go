@@ -3,6 +3,7 @@ package transfer
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -492,4 +493,59 @@ func TestNewsServerTestReportsReachability(t *testing.T) {
 	if e := TestNewsServer(context.Background(), "https://news.example.com", 563); e == nil {
 		t.Fatal("an invalid host was tested")
 	}
+}
+
+// A manual NZB's content claim must survive an uncertain submission (the job
+// may be in the client) and be released only when the client proves it
+// rejected the upload. Otherwise a repeated upload could queue the same NZB
+// twice after a lost response.
+func TestAddManualNZBRetainsClaimForUncertainSubmission(t *testing.T) {
+	ctx := context.Background()
+	f := setupWorkflow(t)
+	news := []byte(`{"url":"http://127.0.0.1:18787","news_host":"news.example.com","news_port":563,"news_connections":2}`)
+	if e := f.s.secrets.SetNamed(ctx, clientSecretName(builtinUsenetClientID), news); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := f.db.Exec(`INSERT INTO download_clients(id,name,kind,enabled,builtin,created_at,updated_at) VALUES(?,?,?,1,1,1,1)`, builtinUsenetClientID, builtinUsenetName, "sabnzbd"); e != nil {
+		t.Fatal(e)
+	}
+	identity, e := NZBIdentity([]byte(ownedNZB))
+	if e != nil {
+		t.Fatal(e)
+	}
+	claims := func() int {
+		t.Helper()
+		var count int
+		if e := f.db.QueryRow(`SELECT COUNT(*) FROM usenet_manual_nzbs WHERE nzb_identity=?`, identity).Scan(&count); e != nil {
+			t.Fatal(e)
+		}
+		return count
+	}
+	// A definitive rejection proves nothing reached the client, so the claim is
+	// released and an explicit retry may submit again.
+	f.s.sab.HTTP = sabJSONResponse(`{"status":false}`)
+	if _, e := f.s.AddManualNZB(ctx, []byte(ownedNZB)); problemCode(e) != "client_add_rejected" {
+		t.Fatal("definitive rejection was not reported", e)
+	}
+	if count := claims(); count != 0 {
+		t.Fatal("definitive rejection retained the identity claim", count)
+	}
+	// An uncertain result may have queued the NZB. Keep the claim so the same
+	// content cannot be submitted twice.
+	f.s.sab.HTTP = sabJSONResponse(`{"status":true,"nzo_ids":[]}`)
+	if _, e := f.s.AddManualNZB(ctx, []byte(ownedNZB)); problemCode(e) != "usenet_submission_unknown" {
+		t.Fatal("uncertain submission was not reported", e)
+	}
+	if count := claims(); count != 1 {
+		t.Fatal("uncertain submission released the identity claim", count)
+	}
+	if _, e := f.s.AddManualNZB(ctx, []byte(ownedNZB)); problemCode(e) != "duplicate_nzb" {
+		t.Fatal("a retained uncertain claim allowed the same NZB again", e)
+	}
+}
+
+func sabJSONResponse(body string) *http.Client {
+	return &http.Client{Transport: sabFolderTransport(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
 }

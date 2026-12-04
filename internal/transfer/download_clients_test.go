@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 type sabFolderTransport func(*http.Request) (*http.Response, error)
@@ -340,5 +341,68 @@ func TestClientQueueFenceRejectsChangedDefaultOrCredentials(t *testing.T) {
 	}
 	if b, e := f.s.secrets.GetNamed(ctx, clientSecretName(a.ID)); e != nil || len(b) != 0 {
 		t.Fatal("removed credentials retained", e)
+	}
+}
+
+// A remote connection test can take as long as its HTTP timeout. It must not
+// hold configMu, so queueing a release still resolves the selected client and
+// commits its reservation while the save is blocked inside the test call.
+func TestSaveDownloadClientDoesNotBlockQueueDuringRemoteTest(t *testing.T) {
+	ctx := context.Background()
+	f := setupWorkflow(t)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	f.client.testFn = func(context.Context) (string, error) {
+		close(started)
+		<-release
+		return "2.11.3", nil
+	}
+	saved := make(chan error, 1)
+	go func() {
+		password := "blocking-private-password"
+		_, e := f.s.SaveDownloadClient(ctx, DownloadClientUpdate{Name: "Blocking client", Kind: "qbittorrent", URL: "https://blocked.invalid", Username: "fixture", Password: &password, DownloadPath: "/remote"})
+		saved <- e
+	}()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the download client test did not start")
+	}
+	queued := make(chan Job, 1)
+	failed := make(chan error, 1)
+	go func() {
+		out, e := f.s.Search(ctx, f.movie.ID, "")
+		if e != nil {
+			failed <- e
+			return
+		}
+		job, created, e := f.s.Queue(ctx, out[0].ID)
+		if e != nil {
+			failed <- e
+			return
+		}
+		if !created {
+			failed <- fmt.Errorf("queue was not created")
+			return
+		}
+		queued <- job
+	}()
+	select {
+	case job := <-queued:
+		if job.ID == "" {
+			t.Fatal("queue returned an empty job")
+		}
+	case e := <-failed:
+		close(release)
+		<-saved
+		t.Fatal("queue path failed while the client test was blocked", e)
+	case <-time.After(5 * time.Second):
+		close(release)
+		<-saved
+		t.Fatal("queue/claim path was blocked by the in-flight download client test")
+	}
+	close(release)
+	if e := <-saved; e != nil {
+		t.Fatal(e)
 	}
 }

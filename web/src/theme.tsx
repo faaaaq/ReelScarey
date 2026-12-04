@@ -1,7 +1,9 @@
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
+  useMemo,
   useState,
   type ReactNode,
 } from "react";
@@ -47,14 +49,13 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       /* Keep the selected theme for this session. */
     }
   }, [mode]);
+  const toggle = useCallback(
+    () => setMode((value) => (value === "dark" ? "light" : "dark")),
+    [],
+  );
+  const value = useMemo(() => ({ mode, setMode, toggle }), [mode, toggle]);
   return (
-    <ThemeContext.Provider
-      value={{
-        mode,
-        setMode,
-        toggle: () => setMode(mode === "dark" ? "light" : "dark"),
-      }}
-    >
+    <ThemeContext.Provider value={value}>
       <Theme
         appearance={mode}
         accentColor="orange"

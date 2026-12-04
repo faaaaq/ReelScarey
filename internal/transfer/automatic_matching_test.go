@@ -336,6 +336,9 @@ func TestAutomaticMatchingRetriesStaleSeriesRevisionWhenProviderAddsSeason(t *te
 	}
 	finishAutomatic(t, f, scan.ID)
 	current, err := f.s.LibraryScan(context.Background(), scan.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	status, err := f.s.AutomaticMatchStatus(context.Background(), scan.ID)
 	if err != nil || current.Registered != 2 || status.Review != 0 || status.Queued != 2 {
 		t.Fatal(current, status, err)
@@ -438,6 +441,9 @@ func TestAutomaticNumberedEpisodeMapsAcrossSeasonsByExactTitle(t *testing.T) {
 	finishScan(t, f, scan.ID)
 	finishAutomatic(t, f, scan.ID)
 	status, err := f.s.AutomaticMatchStatus(context.Background(), scan.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	current, err := f.s.LibraryScan(context.Background(), scan.ID)
 	if err != nil || status.Review != 0 || status.Queued != 1 || current.Registered != 1 {
 		t.Fatal(status, current, err)
@@ -476,6 +482,9 @@ func TestAutomaticNumberedEpisodeMapsWhenHintSeasonIsAbsent(t *testing.T) {
 	finishScan(t, f, scan.ID)
 	finishAutomatic(t, f, scan.ID)
 	status, err := f.s.AutomaticMatchStatus(context.Background(), scan.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	current, err := f.s.LibraryScan(context.Background(), scan.ID)
 	if err != nil || status.Review != 0 || status.Queued != 1 || current.Registered != 1 {
 		t.Fatal(status, current, err)

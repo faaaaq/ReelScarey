@@ -471,6 +471,8 @@ function ReleaseDetection() {
             </p>
           ) : (
             <div className="automation-results">
+              {/* The backend caps feed results at the newest 25 entries
+                  (internal/automation/rss.go); this list is already bounded. */}
               {status.data.results.map((r) => (
                 <article key={r.id} className="automation-result">
                   <div className="rs-panel-header">

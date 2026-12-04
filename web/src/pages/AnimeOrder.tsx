@@ -1,12 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Button } from "@radix-ui/themes";
-import {
-  ChevronLeft,
-  ChevronRight,
-  ExternalLink,
-  RefreshCw,
-  X,
-} from "lucide-react";
+import { ExternalLink, RefreshCw, X } from "lucide-react";
 import { Link } from "react-router-dom";
 import { APIError, api, messageFor, type Release } from "../api";
 import { RequestState } from "../components";
@@ -17,6 +11,7 @@ import {
   FormGroup,
   Label,
   Modal,
+  Pager,
   Table,
   formatBytes,
   type Kind,
@@ -165,45 +160,6 @@ function Step({
       {description && <p className="rs-fieldset-description">{description}</p>}
       {children}
     </section>
-  );
-}
-
-function Pager({
-  page,
-  pages,
-  onPage,
-  label,
-}: {
-  page: number;
-  pages: number;
-  onPage: (page: number) => void;
-  label: string;
-}) {
-  if (pages <= 1) return null;
-  return (
-    <nav className="rs-pagination" aria-label={label}>
-      <Button
-        size="1"
-        variant="soft"
-        color="gray"
-        disabled={page <= 1}
-        onClick={() => onPage(page - 1)}
-      >
-        <ChevronLeft size={14} aria-hidden="true" /> Previous
-      </Button>
-      <span>
-        Page {page} of {pages}
-      </span>
-      <Button
-        size="1"
-        variant="soft"
-        color="gray"
-        disabled={page >= pages}
-        onClick={() => onPage(page + 1)}
-      >
-        Next <ChevronRight size={14} aria-hidden="true" />
-      </Button>
-    </nav>
   );
 }
 

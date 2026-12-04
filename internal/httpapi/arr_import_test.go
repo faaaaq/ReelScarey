@@ -11,6 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/faaaaq/ReelScarey/internal/metadata"
 )
 
 func radarrBackupZip(t *testing.T) []byte {
@@ -184,6 +186,151 @@ func TestArrBackupRejectsInvalidZip(t *testing.T) {
 	}
 	out := rawRequest(handler, "/api/v1/library/import/backup/preview", []byte("not a zip"), "application/zip", session.Token, session.CSRFToken)
 	if out.Code != 400 {
+		t.Fatalf("%d %s", out.Code, out.Body)
+	}
+}
+
+// arrInvalidMovieProvider returns metadata that the library rejects, so the
+// apply handler fails after the provider call.
+type arrInvalidMovieProvider struct{ testProvider }
+
+func (p *arrInvalidMovieProvider) Movie(context.Context, string, int64) (metadata.Movie, error) {
+	return metadata.Movie{TMDbID: 11}, nil
+}
+
+// arrInvalidSeriesProvider returns metadata that the library rejects.
+type arrInvalidSeriesProvider struct{ tvProvider }
+
+func (p *arrInvalidSeriesProvider) Series(context.Context, string, int64) (metadata.Series, error) {
+	return metadata.Series{}, nil
+}
+
+// arrFailTVDBProvider fails TVDB identity resolution.
+type arrFailTVDBProvider struct{ tvProvider }
+
+func (p *arrFailTVDBProvider) FindTVDB(context.Context, string, string) (metadata.ExternalTitle, error) {
+	return metadata.ExternalTitle{}, &metadata.Error{Code: "tvdb_unavailable", Message: "Provider offline."}
+}
+
+// TestArrApplyReportsMonitoringFailure keeps the honest, actionable outcome
+// when a show is added but its future-only monitoring write fails.
+func TestArrApplyReportsMonitoringFailure(t *testing.T) {
+	handler, db, accounts, code := rawFixture(t, &tvProvider{})
+	session, err := accounts.Setup(context.Background(), "testadmin", "test-only-password", code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := request(handler, "PUT", "/api/v1/providers/tmdb", `{"token":"test-only-valid-provider-token"}`, &session, true); out.Code != 200 {
 		t.Fatal(out.Code, out.Body.String())
+	}
+	if _, err := db.Exec(`CREATE TRIGGER arr_monitor_failure BEFORE UPDATE ON media_items WHEN NEW.kind = 'series' BEGIN SELECT RAISE(ABORT, 'fixture monitoring failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	out := request(handler, "POST", "/api/v1/library/import/backup/apply", `{"items":[{"kind":"series","tmdb_id":42,"monitored":true}]}`, &session, true)
+	if out.Code != 200 {
+		t.Fatalf("%d %s", out.Code, out.Body.String())
+	}
+	if !bytes.Contains(out.Body.Bytes(), []byte(`"added":1`)) {
+		t.Fatalf("the show should have been added: %s", out.Body.String())
+	}
+	var body struct {
+		Errors []struct {
+			Title   string `json:"title"`
+			Message string `json:"message"`
+		} `json:"errors"`
+	}
+	if err := json.Unmarshal(out.Body.Bytes(), &body); err != nil {
+		t.Fatal(err, out.Body.String())
+	}
+	if len(body.Errors) != 1 {
+		t.Fatalf("errors = %+v", body.Errors)
+	}
+	want := "The show was added, but future-only monitoring could not be applied. Review its monitoring settings."
+	if body.Errors[0].Message != want {
+		t.Fatalf("message = %q, want %q", body.Errors[0].Message, want)
+	}
+	if bytes.Contains(out.Body.Bytes(), []byte("fixture monitoring failure")) {
+		t.Fatalf("response exposed internal detail: %s", out.Body.String())
+	}
+}
+
+// TestArrApplyHidesInternalErrors checks that per-title failures in the backup
+// apply review never expose provider, SQL or filesystem detail.
+func TestArrApplyHidesInternalErrors(t *testing.T) {
+	for _, test := range []struct {
+		name        string
+		provider    metadata.MovieProvider
+		body        string
+		wantTitle   string
+		wantMessage string
+	}{
+		{
+			name: "movie lookup", provider: &testProvider{fail: true},
+			body:        `{"items":[{"kind":"movie","tmdb_id":11,"monitored":true}]}`,
+			wantTitle:   "TMDb 11",
+			wantMessage: "This movie could not be matched to TMDb. Add it manually.",
+		},
+		{
+			name: "movie add", provider: &arrInvalidMovieProvider{},
+			body:        `{"items":[{"kind":"movie","tmdb_id":11,"monitored":true}]}`,
+			wantTitle:   "",
+			wantMessage: "This movie could not be added to the library. Try again.",
+		},
+		{
+			name: "series lookup", provider: &tvProvider{testProvider: testProvider{fail: true}},
+			body:        `{"items":[{"kind":"series","tmdb_id":42,"monitored":true}]}`,
+			wantTitle:   "TMDb 42",
+			wantMessage: "This show could not be matched to TMDb. Add it manually.",
+		},
+		{
+			name: "series add", provider: &arrInvalidSeriesProvider{},
+			body:        `{"items":[{"kind":"series","tmdb_id":42,"monitored":true}]}`,
+			wantTitle:   "",
+			wantMessage: "This show could not be added to the library. Try again.",
+		},
+		{
+			name: "tvdb resolve", provider: &arrFailTVDBProvider{},
+			body:        `{"items":[{"kind":"series","tvdb_id":100,"monitored":true}]}`,
+			wantTitle:   "TVDB 100",
+			wantMessage: "This show's TVDB ID could not be resolved. Add it manually.",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			handler, _, accounts, code := rawFixture(t, test.provider)
+			session, err := accounts.Setup(context.Background(), "testadmin", "test-only-password", code)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if out := request(handler, "PUT", "/api/v1/providers/tmdb", `{"token":"test-only-valid-provider-token"}`, &session, true); out.Code != 200 {
+				t.Fatal(out.Code, out.Body.String())
+			}
+			out := request(handler, "POST", "/api/v1/library/import/backup/apply", test.body, &session, true)
+			if out.Code != 200 {
+				t.Fatalf("%d %s", out.Code, out.Body.String())
+			}
+			var body struct {
+				Errors []struct {
+					Title   string `json:"title"`
+					Message string `json:"message"`
+				} `json:"errors"`
+			}
+			if err := json.Unmarshal(out.Body.Bytes(), &body); err != nil {
+				t.Fatal(err, out.Body.String())
+			}
+			if len(body.Errors) != 1 {
+				t.Fatalf("errors = %+v", body.Errors)
+			}
+			if body.Errors[0].Message != test.wantMessage {
+				t.Fatalf("message = %q, want %q", body.Errors[0].Message, test.wantMessage)
+			}
+			if test.wantTitle != "" && body.Errors[0].Title != test.wantTitle {
+				t.Fatalf("title = %q, want %q", body.Errors[0].Title, test.wantTitle)
+			}
+			for _, detail := range []string{"Provider offline.", "tmdb_unavailable", "tvdb_unavailable", "invalid movie metadata", "invalid series metadata"} {
+				if bytes.Contains(out.Body.Bytes(), []byte(detail)) {
+					t.Fatalf("response exposed internal detail %q: %s", detail, out.Body.String())
+				}
+			}
+		})
 	}
 }

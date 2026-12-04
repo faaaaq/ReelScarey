@@ -234,7 +234,11 @@ it("supervises the built-in client and disables it with explicit review", async 
     await screen.findByRole("heading", { name: "Built-in qBittorrent" }),
   ).toBeInTheDocument();
   expect(await screen.findByText("Running")).toBeInTheDocument();
-  expect(screen.getByText(/Included and on by default/)).toBeInTheDocument();
+  expect(
+    screen.getByText(
+      /Downloads use it unless another client is the torrent default/,
+    ),
+  ).toBeInTheDocument();
   expect(screen.getByText(/2 active jobs use this client/)).toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Turn off" }));
   const dialog = await screen.findByRole("dialog", {
@@ -404,9 +408,7 @@ it("sets up the built-in client from scratch without routing jobs", async () => 
   vi.stubGlobal("fetch", requests);
   renderPage();
   expect(
-    await screen.findByText(
-      /The application supervises a private qBittorrent daemon/,
-    ),
+    await screen.findByText(/native or development build/),
   ).toBeInTheDocument();
   await userEvent.click(
     screen.getByRole("button", { name: "Set up built-in client" }),

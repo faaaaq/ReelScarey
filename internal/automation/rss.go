@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/faaaaq/ReelScarey/internal/library"
@@ -233,6 +234,30 @@ func (s *Service) RunRSS(ctx context.Context, logger *slog.Logger) {
 // accept them, so connecting a client does not require re-fetching lost entries.
 var errRSSWaitingClient = errors.New("release detection is waiting for a download client")
 
+// failPanickedRSS leaves a release check whose heartbeat panicked in the same
+// terminal state the normal failure path would: the run is flagged attention,
+// the schedule lease is released, and next_run is bounded to one interval so
+// the check is claimable again. Without this the schedule stayed leased and
+// running, so a later normal completion could contradict the run row.
+func (s *Service) failPanickedRSS(c rssClaim) {
+	finish, stop := context.WithTimeout(context.Background(), 3*time.Second)
+	defer stop()
+	message := "The release-check heartbeat stopped unexpectedly; the check was marked failed and will retry."
+	next := s.now().Unix() + int64(c.Interval)*60
+	tx, e := s.db.BeginTx(finish, nil)
+	if e != nil {
+		return
+	}
+	defer tx.Rollback()
+	if _, e = tx.ExecContext(finish, `UPDATE rss_runs SET finished_at=?,state='attention',message=? WHERE id=? AND state='running'`, s.now().Unix(), message, c.ID); e != nil {
+		return
+	}
+	if _, e = tx.ExecContext(finish, `UPDATE rss_sync SET next_run=?,state='attention',message=?,lease_owner='',lease_until=0 WHERE id=1 AND lease_owner=? AND revision=?`, next, message, c.ID, c.Revision); e != nil {
+		return
+	}
+	_ = tx.Commit()
+}
+
 func (s *Service) ProcessRSS(ctx context.Context) (bool, error) {
 	c, e := s.claimRSS(ctx)
 	if errors.Is(e, sql.ErrNoRows) {
@@ -245,25 +270,17 @@ func (s *Service) ProcessRSS(ctx context.Context) (bool, error) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		ticker := time.NewTicker(15 * time.Second)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-work.Done():
-				return
-			case <-ticker.C:
-				r, e := s.db.ExecContext(work, `UPDATE rss_sync SET lease_until=? WHERE id=1 AND lease_owner=? AND revision=? AND lease_until>=?`, s.now().Unix()+60, c.ID, c.Revision, s.now().Unix())
-				if e != nil {
-					cancel()
-					return
-				}
-				n, _ := r.RowsAffected()
-				if n != 1 {
-					cancel()
-					return
-				}
+		jobHeartbeat(work, cancel, 15*time.Second, func() { s.failPanickedRSS(c) }, func(ctx context.Context) error {
+			r, e := s.db.ExecContext(ctx, `UPDATE rss_sync SET lease_until=? WHERE id=1 AND lease_owner=? AND revision=? AND lease_until>=?`, s.now().Unix()+60, c.ID, c.Revision, s.now().Unix())
+			if e != nil {
+				return e
 			}
-		}
+			n, _ := r.RowsAffected()
+			if n != 1 {
+				return ErrLease
+			}
+			return nil
+		})
 	}()
 	checked, queued, failures, attempted, e := s.rssPass(work, c)
 	cancel()
@@ -340,23 +357,6 @@ func (s *Service) ProcessRSS(ctx context.Context) (bool, error) {
 }
 
 type rssEpisodeKey struct{ season, episode int }
-
-// futureRef builds the not-yet-aired target index at most once per feed pass.
-type futureRef struct {
-	service *Service
-	present rssIndex
-	once    bool
-	idx     rssIndex
-	err     error
-}
-
-func (f *futureRef) get(ctx context.Context) (rssIndex, error) {
-	if !f.once {
-		f.once = true
-		f.idx, f.err = f.service.futureIndex(ctx, f.present, rssTargetLimit)
-	}
-	return f.idx, f.err
-}
 
 type rssIndex struct {
 	byEpisode    map[rssEpisodeKey][]searchTarget
@@ -442,95 +442,125 @@ func (idx *rssIndex) hasFile(t searchTarget) bool {
 // still covered by the scheduled cursor search and later feed checks.
 const rssTargetLimit = 20000
 
-func (s *Service) rssTargets(ctx context.Context) (rssIndex, error) {
-	targets, e := s.targets(ctx, "", rssTargetLimit, "", "", 0, "")
+// rssTargetSQL selects every eligible feed target once and partitions it into
+// the present index (movies and already-aired standard episodes), the future
+// index (not-yet-aired episodes) and rows neither index would have returned
+// before. The feed pass therefore splits this single evaluation instead of
+// re-running the heavy target query with an inverted date window. ROW_NUMBER
+// keeps the previous per-index cap: each indexed partition is limited to
+// rssTargetLimit rows ordered by target key.
+var rssTargetSQL = `SELECT * FROM (
+ SELECT ranked.*, ROW_NUMBER() OVER (PARTITION BY ranked.partition_id ORDER BY ranked.key) AS rank
+ FROM (
+  SELECT flagged.*, CASE WHEN flagged.deferred=1 THEN 1 WHEN flagged.anime_disabled=1 THEN 2 ELSE 0 END AS partition_id
+  FROM (
+   SELECT base.*,
+    CASE WHEN base.episode_id IS NULL THEN 0 WHEN (SELECT e.air_date FROM episodes e WHERE e.id=base.episode_id)>? THEN 1 ELSE 0 END AS deferred,
+    CASE WHEN base.category='anime' AND base.anime_mode='disabled' AND base.season>0 THEN 1 ELSE 0 END AS anime_disabled
+   FROM (` + strings.Replace(targetSQL, `e.air_date<=?`, `1=1`, 1) + `) base
+  ) flagged
+ ) ranked
+) capped WHERE capped.partition_id<>2 AND capped.rank<=? ORDER BY capped.key`
+
+// rssTargets builds the present and not-yet-aired indexes for one feed pass
+// from a single target evaluation, and loads the registered file maps once so
+// both indexes (and hasFile) share them. The query keeps the historical
+// predicate split: the present index excludes anime shows whose automatic
+// search is disabled, while the future index still considers them, exactly as
+// the two previous queries did. The future index contains TV episode targets
+// only; movie rows never carry a deferral date.
+func (s *Service) rssTargets(ctx context.Context) (rssIndex, rssIndex, error) {
+	return s.rssTargetsLimited(ctx, rssTargetLimit)
+}
+
+// rssTargetsLimited is rssTargets with an explicit per-index cap so tests can
+// exercise the partition caps without a 20,000-row fixture.
+func (s *Service) rssTargetsLimited(ctx context.Context, limit int) (rssIndex, rssIndex, error) {
+	rules, e := s.exclusions(ctx)
 	if e != nil {
-		return rssIndex{}, e
+		return rssIndex{}, rssIndex{}, e
 	}
-	idx := rssIndex{
+	present := rssIndex{
 		byEpisode:    map[rssEpisodeKey][]searchTarget{},
 		byYear:       map[int][]searchTarget{},
 		movieFiles:   map[int64][]int{},
 		episodeFiles: map[int64]bool{},
 	}
-	for _, t := range targets {
-		if t.TV {
-			idx.byEpisode[rssEpisodeKey{t.Season, t.Episode}] = append(idx.byEpisode[rssEpisodeKey{t.Season, t.Episode}], t)
-		} else if t.Year != nil {
-			idx.byYear[*t.Year] = append(idx.byYear[*t.Year], t)
+	future := rssIndex{
+		byEpisode:    map[rssEpisodeKey][]searchTarget{},
+		byYear:       map[int][]searchTarget{},
+		movieFiles:   present.movieFiles,
+		episodeFiles: present.episodeFiles,
+	}
+	rows, e := s.db.QueryContext(ctx, rssTargetSQL, s.now().Format("2006-01-02"), 1, limit)
+	if e != nil {
+		return rssIndex{}, rssIndex{}, e
+	}
+	for rows.Next() {
+		var deferred, animeDisabled bool
+		var partition, rank int
+		t, e := s.scanTargetWithExtra(rows, rules, &deferred, &animeDisabled, &partition, &rank)
+		if e != nil {
+			rows.Close()
+			return rssIndex{}, rssIndex{}, e
+		}
+		key := rssEpisodeKey{t.Season, t.Episode}
+		switch {
+		case deferred:
+			future.byEpisode[key] = append(future.byEpisode[key], t)
+		case animeDisabled:
+			// The present index never contained these rows.
+		case t.TV:
+			present.byEpisode[key] = append(present.byEpisode[key], t)
+		case t.Year != nil:
+			present.byYear[*t.Year] = append(present.byYear[*t.Year], t)
 		}
 	}
+	e = rows.Err()
+	rows.Close()
+	if e != nil {
+		return rssIndex{}, rssIndex{}, e
+	}
+	if e = s.loadRSSFileMaps(ctx, &present); e != nil {
+		return rssIndex{}, rssIndex{}, e
+	}
+	return present, future, nil
+}
+
+// loadRSSFileMaps indexes registered movie resolutions and episode files once
+// per feed pass. Both the present and future indexes point at these maps.
+func (s *Service) loadRSSFileMaps(ctx context.Context, idx *rssIndex) error {
 	rows, e := s.db.QueryContext(ctx, `SELECT movie_id,video_resolution FROM media_files WHERE movie_id IS NOT NULL`)
 	if e != nil {
-		return idx, e
+		return e
 	}
 	for rows.Next() {
 		var movie int64
 		var res int
 		if e = rows.Scan(&movie, &res); e != nil {
 			rows.Close()
-			return idx, e
+			return e
 		}
 		idx.movieFiles[movie] = append(idx.movieFiles[movie], res)
 	}
 	e = rows.Err()
 	rows.Close()
 	if e != nil {
-		return idx, e
+		return e
 	}
 	rows, e = s.db.QueryContext(ctx, `SELECT episode_id FROM episode_files`)
 	if e != nil {
-		return idx, e
+		return e
 	}
 	for rows.Next() {
 		var episode int64
 		if e = rows.Scan(&episode); e != nil {
 			rows.Close()
-			return idx, e
+			return e
 		}
 		idx.episodeFiles[episode] = true
 	}
-	return idx, rows.Close()
-}
-
-// futureIndex builds the not-yet-aired companion of rssTargets: the identical
-// eligibility query with the air-date window inverted, so an unmatched feed
-// entry or announce can be told apart from a genuine title mismatch when the
-// only failing condition is that the episode has not aired yet. The window
-// contains future-dated TV episodes only — movie targets are skipped here
-// because a movie has no date gate and can never be deferred on one. The
-// registered file maps are shared with the present index so hasFile stays
-// consistent.
-func (s *Service) futureIndex(ctx context.Context, present rssIndex, limit int) (rssIndex, error) {
-	date := s.now().Format("2006-01-02")
-	rows, e := s.db.QueryContext(ctx, `SELECT * FROM (`+futureTargetSQL+`) WHERE 1=1 ORDER BY key LIMIT ?`, date, 1, limit)
-	if e != nil {
-		return rssIndex{}, e
-	}
-	idx := rssIndex{
-		byEpisode:    map[rssEpisodeKey][]searchTarget{},
-		byYear:       map[int][]searchTarget{},
-		movieFiles:   present.movieFiles,
-		episodeFiles: present.episodeFiles,
-	}
-	rules, e := s.exclusions(ctx)
-	if e != nil {
-		rows.Close()
-		return rssIndex{}, e
-	}
-	for rows.Next() {
-		t, e := s.scanTargetWith(rows, rules)
-		if e != nil {
-			rows.Close()
-			return rssIndex{}, e
-		}
-		if !t.TV {
-			// Movie targets carry no date and are never deferred.
-			continue
-		}
-		idx.byEpisode[rssEpisodeKey{t.Season, t.Episode}] = append(idx.byEpisode[rssEpisodeKey{t.Season, t.Episode}], t)
-	}
-	return idx, rows.Err()
+	return rows.Close()
 }
 
 func (s *Service) rssSeen(ctx context.Context, indexer, key string) (bool, error) {
@@ -587,14 +617,10 @@ func (s *Service) rssPass(ctx context.Context, c rssClaim) (checked, queued, fai
 	if e != nil {
 		return 0, 0, 0, 0, e
 	}
-	idx, e := s.rssTargets(ctx)
+	idx, future, e := s.rssTargets(ctx)
 	if e != nil {
 		return 0, 0, 0, 0, e
 	}
-	// The not-yet-aired companion index is built lazily: only a pass that
-	// meets an unmatched entry pays for the extra query, and one build serves
-	// the whole pass.
-	future := futureRef{service: s, present: idx}
 	profiles := map[int64]quality.Profile{}
 	// Parsed English-dub rules per show, loaded lazily and cached for the
 	// pass so every feed entry of a dub-only show is fenced consistently.
@@ -618,7 +644,7 @@ func (s *Service) rssPass(ctx context.Context, c rssClaim) (checked, queued, fai
 				continue
 			}
 			checked++
-			q, retry, e := s.handleRSS(ctx, c, src, item, idx, &future, store, profiles, dubs)
+			q, retry, e := s.handleRSS(ctx, c, src, item, idx, future, store, profiles, dubs)
 			if errors.Is(e, ErrLease) {
 				if fence := s.rssFence(ctx, c); fence != nil {
 					return checked, queued, failures, attempted, fence
@@ -645,7 +671,7 @@ func (s *Service) rssPass(ctx context.Context, c rssClaim) (checked, queued, fai
 
 // handleRSS returns (queued, retry, error). retry keeps the feed entry unseen
 // so a lost lease or a temporary client failure can be tried again.
-func (s *Service) handleRSS(ctx context.Context, c rssClaim, src transfer.RecentFeed, item transfer.RecentItem, idx rssIndex, future *futureRef, store *quality.Store, profiles map[int64]quality.Profile, dubs map[int64]*quality.DubRule) (bool, bool, error) {
+func (s *Service) handleRSS(ctx context.Context, c rssClaim, src transfer.RecentFeed, item transfer.RecentItem, idx rssIndex, future rssIndex, store *quality.Store, profiles map[int64]quality.Profile, dubs map[int64]*quality.DubRule) (bool, bool, error) {
 	matches := idx.match(item.Title)
 	if len(matches) == 0 {
 		// An entry can fail to match today because its monitored episode has
@@ -653,9 +679,10 @@ func (s *Service) handleRSS(ctx context.Context, c rssClaim, src transfer.Recent
 		// it, and keep an eligible release for a durable deferral to the air
 		// date so a feed-only release is not lost when the feed rotates the
 		// entry out before the episode airs.
-		if f, e := future.get(ctx); e != nil {
-			return false, false, e
-		} else if fm := f.match(item.Title); len(fm) > 0 {
+		// The future index was built from the same target evaluation as the
+		// present index, so an unmatched entry that hits a not-yet-aired
+		// episode is recorded honestly instead of silently skipped.
+		if fm := future.match(item.Title); len(fm) > 0 {
 			distinct := map[int64]bool{}
 			notAired := []searchTarget{}
 			for _, t := range fm {
@@ -677,9 +704,10 @@ func (s *Service) handleRSS(ctx context.Context, c rssClaim, src transfer.Recent
 				t := notAired[0]
 				p, ok := profiles[t.ProfileID]
 				if !ok {
-					p, e = store.Get(ctx, t.ProfileID)
-					if e != nil {
-						return false, false, e
+					var err error
+					p, err = store.Get(ctx, t.ProfileID)
+					if err != nil {
+						return false, false, err
 					}
 					profiles[t.ProfileID] = p
 				}

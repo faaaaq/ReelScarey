@@ -115,7 +115,7 @@ describe("Usenet page", () => {
     expect(await screen.findByText("reelscarey-movie")).toBeInTheDocument();
     expect((await screen.findAllByText("Running")).length).toBeGreaterThan(0);
     expect(screen.getByText("SABnzbd installed")).toBeInTheDocument();
-    expect(screen.getAllByText("2.0 MiB/s").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("2 MiB/s").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Downloading").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Paused").length).toBeGreaterThan(0);
     expect(screen.getByText("reelscarey-paused")).toBeInTheDocument();

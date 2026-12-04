@@ -16,7 +16,6 @@ import (
 	"net/url"
 	"path"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/faaaaq/ReelScarey/internal/config"
@@ -28,7 +27,6 @@ type sessionKey struct{}
 
 func (s *Server) security(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		s.warnInsecureBind()
 		if !s.allowedHost(r.Host, r.RemoteAddr) {
 			fail(w, 403, "invalid_host", "Open ReelScarey using localhost or its configured public URL.")
 			return
@@ -369,15 +367,12 @@ func insecureBindWarning(cfg config.Config) bool {
 	return !listenLoopback(cfg.ListenAddr) && !strings.HasPrefix(cfg.PublicURL, "https://")
 }
 
-// warnInsecureBind logs the RS-0029 warning once per process, on the first
-// served request.
-var warnInsecureBindOnce sync.Once
-
+// warnInsecureBind logs the RS-0029 warning once per server, at startup.
 func (s *Server) warnInsecureBind() {
 	if !insecureBindWarning(s.config) {
 		return
 	}
-	warnInsecureBindOnce.Do(func() {
+	s.warnInsecureOnce.Do(func() {
 		if s.logger != nil {
 			s.logger.Warn("insecure bind: session cookies will not carry the Secure flag because the listen address is not loopback-only and REELSCAREY_PUBLIC_URL is not https://. Set REELSCAREY_PUBLIC_URL to the exact https:// origin behind a TLS reverse proxy, or keep the published port loopback-only.")
 		}

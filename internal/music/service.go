@@ -56,7 +56,12 @@ type Service struct {
 	artworkLocks     map[string]*sync.Mutex
 	scheduleRunner   ScheduleRunner
 	fileMu           sync.Mutex
-	scheduleMu       sync.Mutex
+	// editJobMu serializes whole edit jobs with each other while fileMu is
+	// narrowed to each file's publish/edit window. It keeps two durable edit
+	// jobs from interleaving even though scans and imports may run between
+	// their files.
+	editJobMu  sync.Mutex
+	scheduleMu sync.Mutex
 
 	// transcodeSem bounds simultaneous ffmpeg conversions. It is created
 	// lazily (transcodeSlots) so hand-built test Services work too; it is

@@ -1,4 +1,5 @@
 export * from "./PageToolbar";
+export * from "./Pager";
 export * from "./primitives";
 export * from "./Skeleton";
 export * from "./Toast";

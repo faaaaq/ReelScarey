@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { APIError, api, messageFor } from "./api";
+import {
+  APIError,
+  api,
+  apiMutationVersion,
+  messageFor,
+  onApiMutation,
+} from "./api";
 
 /**
  * Last successful response per path. Revisiting a page paints the previous
@@ -38,6 +44,10 @@ export function clearResourceCache(path?: string) {
   else cache.delete(path);
 }
 
+// Any successful write can change a resource shown on another page. Drop the
+// read cache so navigation after a mutation never paints stale content.
+onApiMutation(() => clearResourceCache());
+
 export function useResource<T>(
   path: string | null,
   options?: { retain?: boolean; timeoutMs?: number },
@@ -68,6 +78,9 @@ export function useResource<T>(
       return;
     }
     const controller = new AbortController();
+    // A mutation that starts while this read is in flight must not let the
+    // read's (older) response repopulate the cache after it was cleared.
+    const readVersion = apiMutationVersion();
     // The cache exists to make navigation instant. An explicit reload of the
     // same path is a user asking for fresh data, so it keeps the original
     // loading cycle and components that clear their state on it still work.
@@ -91,10 +104,16 @@ export function useResource<T>(
       ]),
     })
       .then((value) => {
-        if (!controller.signal.aborted) {
+        if (controller.signal.aborted) return;
+        if (apiMutationVersion() === readVersion) {
           writeCache(path, value);
           setData(value);
+          return;
         }
+        // A write landed while this read was in flight, so the value predates
+        // it. Discard it and refetch; the new read captures the current
+        // version, so this cannot loop unless another write lands during it.
+        setAttempt((current) => current + 1);
       })
       .catch((error) => {
         if (!controller.signal.aborted) {

@@ -75,6 +75,9 @@ func (s *Store) SaveProfileDefaults(ctx context.Context, in []ProfileDefault) ([
 			return nil, fmt.Errorf("%w: a library default changed; reload and try again", ErrProfileDefaultInput)
 		}
 		if item.ProfileID != nil {
+			// Ownership boundary: quality_profiles is owned by internal/quality.
+			// This is a read-only existence check in the same transaction that
+			// saves the default; it never writes the profile.
 			var count int
 			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM quality_profiles WHERE id=?`, *item.ProfileID).Scan(&count); err != nil {
 				return nil, err

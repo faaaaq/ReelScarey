@@ -388,12 +388,14 @@ export function Library({ kind }: { kind: "movie" | "series" | "anime" }) {
           <ToolbarButton
             icon={Plus}
             label="Add New"
+            shortLabel="Add"
             to={searchPath}
             className="is-primary"
           />
           <ToolbarButton
             icon={FolderInput}
             label="Library Import"
+            shortLabel="Import"
             to={importPath}
           />
           <ToolbarButton
@@ -407,6 +409,7 @@ export function Library({ kind }: { kind: "movie" | "series" | "anime" }) {
           <ToolbarButton
             icon={ListChecks}
             label="Search All Monitored"
+            shortLabel="Search"
             title="Search every missing monitored title in this library"
             spinning={bulk.state.status === "running"}
             disabled={bulk.state.status === "running"}

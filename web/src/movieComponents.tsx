@@ -7,18 +7,11 @@ import {
   type ReactNode,
 } from "react";
 import { Button, DropdownMenu, Switch } from "@radix-ui/themes";
-import {
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  ExternalLink,
-  Film,
-  Plus,
-} from "lucide-react";
+import { ChevronDown, ExternalLink, Film, Plus } from "lucide-react";
 import { Link } from "react-router-dom";
 import { api, lookupLibraryItem, messageFor, type Movie } from "./api";
 import { RequestState } from "./components";
-import { FormGroup, Label, Modal } from "./ui";
+import { FormGroup, Label, Modal, Pager } from "./ui";
 import { useResource } from "./useResource";
 import "./movieComponents.css";
 
@@ -441,30 +434,5 @@ export function Pagination({
   pages: number;
   onPage: (page: number) => void;
 }) {
-  if (pages <= 1) return null;
-  return (
-    <nav className="rs-pagination" aria-label="Pagination">
-      <Button
-        variant="soft"
-        color="gray"
-        size="1"
-        disabled={page <= 1}
-        onClick={() => onPage(page - 1)}
-      >
-        <ChevronLeft size={14} aria-hidden="true" /> Previous
-      </Button>
-      <span>
-        Page {page} of {pages}
-      </span>
-      <Button
-        variant="soft"
-        color="gray"
-        size="1"
-        disabled={page >= pages}
-        onClick={() => onPage(page + 1)}
-      >
-        Next <ChevronRight size={14} aria-hidden="true" />
-      </Button>
-    </nav>
-  );
+  return <Pager page={page} pages={pages} onPage={onPage} />;
 }

@@ -22,6 +22,11 @@ type MetadataRefresh struct {
 // current catalog transaction. Add/import paths use full=false; a manual
 // library refresh uses full=true so every eligible loaded/upcoming season is
 // fetched instead of the scheduled five-season rotation.
+//
+// Ownership boundary: metadata_refresh_queue and metadata_refresh_state are
+// drained by internal/automation. This writer is the one documented catalog-side
+// producer; do not add other writers here. A future read-only transaction
+// helper should be used for the existing-library reads, not for this insert.
 func QueueMetadataRefreshTx(ctx context.Context, tx *sql.Tx, mediaID int64, full bool) error {
 	if mediaID < 1 {
 		return ErrRevision
@@ -37,6 +42,12 @@ func QueueMetadataRefreshTx(ctx context.Context, tx *sql.Tx, mediaID int64, full
 // ApplyMetadataRefresh atomically applies fetched facts only while the catalog
 // snapshot and scheduling authorization still match. Monitoring, files and
 // canonical IDs are retained. Partial provider responses preserve cached facts.
+//
+// Ownership boundary: the metadata_refresh_state row written below is the
+// scheduling state owned by internal/automation. It is updated here only as
+// part of the same applied snapshot the automation refresher requested; new
+// callers must go through the automation refresher rather than writing it
+// directly.
 func (s *Store) ApplyMetadataRefresh(ctx context.Context, expected Item, revision int64, fresh MetadataRefresh, authorize func(*sql.Tx) error) error {
 	if fresh.Movie.TMDbID != expected.TMDbID || (expected.Kind == "series" && (fresh.Series == nil || fresh.Series.TMDbID != expected.TMDbID)) {
 		return ErrRevision

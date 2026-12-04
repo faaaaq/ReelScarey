@@ -47,20 +47,28 @@ type Replacement struct {
 	// InPlace marks a Matroska title update edited by mkvpropedit directly on
 	// the registered file: no stage copy is swapped in, and the journal stage
 	// holds only the bounded header backup until the plan commits.
-	InPlace        bool                `json:"in_place,omitempty"`
-	BackupIdentity string              `json:"backup_identity,omitempty"`
-	PreviousTitle  *string             `json:"previous_title,omitempty"`
-	TagTitle       string              `json:"tag_title,omitempty"`
-	TagStage       string              `json:"tag_stage,omitempty"`
-	TagParent      string              `json:"tag_parent,omitempty"`
-	BeforeYouTube  *YouTubeVersion     `json:"before_youtube,omitempty"`
-	AfterYouTube   *YouTubeVersion     `json:"after_youtube,omitempty"`
-	Before         ReplacementMetadata `json:"before"`
-	After          ReplacementMetadata `json:"after"`
-	Original       Companion           `json:"original"`
-	Incoming       Companion           `json:"incoming"`
-	Backup         string              `json:"backup"`
-	Episodes       []Episode           `json:"episodes"`
+	InPlace        bool   `json:"in_place,omitempty"`
+	BackupIdentity string `json:"backup_identity,omitempty"`
+	// BackupSHA256 is the checksum of the header backup bytes, recorded with
+	// the backup so a restore can prove the journal stage still holds them
+	// instead of later bytes written into the same stage file.
+	BackupSHA string `json:"backup_sha256,omitempty"`
+	// PostEdit is the registered file's state as soon as an in-place Matroska
+	// edit returned, recorded before "prepared" is durable. The header backup
+	// may only repair exactly this state; recovery refuses anything else.
+	PostEdit      *Companion          `json:"post_edit,omitempty"`
+	PreviousTitle *string             `json:"previous_title,omitempty"`
+	TagTitle      string              `json:"tag_title,omitempty"`
+	TagStage      string              `json:"tag_stage,omitempty"`
+	TagParent     string              `json:"tag_parent,omitempty"`
+	BeforeYouTube *YouTubeVersion     `json:"before_youtube,omitempty"`
+	AfterYouTube  *YouTubeVersion     `json:"after_youtube,omitempty"`
+	Before        ReplacementMetadata `json:"before"`
+	After         ReplacementMetadata `json:"after"`
+	Original      Companion           `json:"original"`
+	Incoming      Companion           `json:"incoming"`
+	Backup        string              `json:"backup"`
+	Episodes      []Episode           `json:"episodes"`
 }
 type ReplacementMetadata struct {
 	Observation *filecheck.Snapshot `json:"observation,omitempty"`
@@ -736,10 +744,12 @@ func (s *Service) publishReplacementCopy(ctx context.Context, root *os.Root, p P
 // original. It is allowed only when the old path is vacant; a foreign file is
 // never overwritten or moved. Uncertain prior stages are left untouched.
 func (s *Service) RecoverReplacement(ctx context.Context, planID string) (Plan, error) {
-	s.claimMu.Lock()
-	defer s.claimMu.Unlock()
+	// Take the media gate before the claim registry, matching runClaimed and
+	// the cancel path; the reverse order can deadlock the two.
 	unlock := ReadMedia()
 	defer unlock()
+	s.claimMu.Lock()
+	defer s.claimMu.Unlock()
 	p, e := s.Plan(ctx, planID)
 	if e != nil {
 		return p, e

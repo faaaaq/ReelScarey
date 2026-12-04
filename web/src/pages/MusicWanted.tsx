@@ -12,6 +12,7 @@ import {
   Modal,
   PageBody,
   PageToolbar,
+  Pager,
   ProgressBar,
   Table,
   ToolbarButton,
@@ -76,33 +77,14 @@ function SourceUpgradePager({
   pages: number;
   onPage: (page: number) => void;
 }) {
-  if (pages <= 1) return null;
   return (
-    <nav className="rs-pagination" aria-label={`${label} pages`}>
-      <Button
-        size="1"
-        variant="soft"
-        color="gray"
-        aria-label={`Previous ${label} page`}
-        disabled={page <= 1}
-        onClick={() => onPage(Math.max(1, page - 1))}
-      >
-        Previous
-      </Button>
-      <span aria-live="polite">
-        Page {page} of {pages}
-      </span>
-      <Button
-        size="1"
-        variant="soft"
-        color="gray"
-        aria-label={`Next ${label} page`}
-        disabled={page >= pages}
-        onClick={() => onPage(Math.min(pages, page + 1))}
-      >
-        Next
-      </Button>
-    </nav>
+    <Pager
+      label={`${label} pages`}
+      pageName={`${label} page`}
+      page={page}
+      pages={pages}
+      onPage={onPage}
+    />
   );
 }
 

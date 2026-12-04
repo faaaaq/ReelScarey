@@ -170,17 +170,26 @@ ARCHITECTURE.md and ROADMAP.md before expanding a module.
   local checks, setup guidance and authenticated recovery review.
 - Additional packages, each a narrow consumer-owned boundary:
   internal/announce records reviewed IRC announce feeds and bounded event history;
+  internal/artworkexport writes an opt-in movie poster.jpg beside registered
+  movie files, reading catalog metadata only and never replacing an image;
   internal/backups owns live ZIP snapshots, schedules, retention and the restore
   journal; internal/discordbot verifies signed interactions and links accounts;
   internal/duplicates is a read-only duplicate review; internal/emby stores an
   encrypted connection and observed playback snapshots; internal/filecheck
-  provides bounded sample fingerprints; internal/mediaanalysis runs explicit
-  FFprobe analysis; internal/metrics renders the bounded Prometheus snapshot;
-  internal/music owns the MusicBrainz/Deezer catalog, local scans, tag edits and
-  Subsonic access; internal/nfo and internal/nfoexport generate (never parse) NFO
-  sidecars; internal/releaseguard owns the persistent release blacklist;
-  internal/storage browses explicitly mounted roots read-only; internal/vpn
-  supervises the optional tunnel and kill switch.
+  provides bounded sample fingerprints; internal/jellyfin reads an
+  administrator-configured Jellyfin server, whose only write is an explicit
+  library refresh; internal/mediaanalysis runs explicit FFprobe analysis;
+  internal/metrics renders the bounded Prometheus snapshot; internal/music owns
+  the MusicBrainz/Deezer catalog, local scans, tag edits and Subsonic access;
+  internal/nfo and internal/nfoexport generate (never parse) NFO sidecars;
+  internal/notify delivers administrator notifications through a durable outbox
+  and never retries an uncertain send automatically; internal/plex reads an
+  administrator-configured Plex server, whose only write is an explicit
+  library-section refresh; internal/releaseguard owns the persistent release
+  blacklist; internal/storage browses explicitly mounted roots read-only;
+  internal/tidal wraps the bundled headless tidaler adapter for optional TIDAL
+  music acquisition without logging credentials; internal/vpn supervises the
+  optional tunnel and kill switch.
 - web contains React, TypeScript, Vite, Tailwind, and Radix Themes. Use maintained
   accessible components. Go serves the built web/dist directory via embed.
 - Do not import HTTP handlers into domain packages or create separate daemons.
@@ -215,9 +224,11 @@ ARCHITECTURE.md and ROADMAP.md before expanding a module.
 - Frontend: `cd web && npm ci && npm run format:check && npm run check && npm test && npm run build`.
 - Backend, after the frontend build: `go test ./...`, `go vet ./...`,
   and `go build ./cmd/reelscarey`.
-- Push and PR checks run a bounded Go race suite. Nightly and manual acceptance
-  runs the full `go test -race ./...` suite and live client and Docker tests.
-  Regenerate the platform lockfile without an existing node_modules directory.
+- Push and PR checks run a bounded Go race suite. The full `go test -race ./...`
+  suite and live client and container acceptance are manual, pre-release checks;
+  Docker publication re-runs the non-race Go suite and frontend gates before it
+  pushes. Regenerate the platform lockfile without an existing node_modules
+  directory.
 - Linux CI installs qBittorrent-nox and FFmpeg from Ubuntu packages and runs the
   opt-in REELSCAREY_LIVE_QBT=1 test with its own localhost client, protocol
   fixtures, private movie/TV torrents and generated web-seeded videos. TV

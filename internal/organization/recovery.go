@@ -2,6 +2,8 @@ package organization
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -99,6 +101,193 @@ func (s *Service) sweepStagedRemovals(ctx context.Context, root *os.Root, dir st
 		}
 		original := path.Join(dir, name[:idx])
 		s.reconcileStagedRemoval(ctx, root, original, child)
+	}
+	return nil
+}
+
+// The in-place Matroska metadata edits (title, track fields, disabled tracks)
+// write the registered file through mkvpropedit before the plan saves its
+// "prepared" phase, so a crash in that window leaves a modified library file
+// under a plan that still says "planned". The journal stage holds a bounded
+// copy of the original header; the sweep below restores it and re-verifies the
+// reviewed original before anything may call the plan safe.
+const (
+	titleRecoveryRepaired = "interrupted in-place metadata edit repaired from its header backup"
+	titleRecoveryUnsafe   = "interrupted in-place metadata edit could not be repaired; check the file before retrying"
+)
+
+// interruptedTitleEdit reports whether a durable snapshot describes a
+// metadata-only plan whose in-place header edit may have started. The edit
+// path writes the original bytes and only then records InPlace, so a plan
+// that is still "planned" while a stage exists is the crash window.
+func interruptedTitleEdit(p *Plan) bool {
+	r := p.Replacement
+	return r != nil && r.MetadataOnly && !r.InPlace && p.Phase == "planned" && r.TagStage != ""
+}
+
+// journalTitleEditRecovery records the sweep outcome as an Activity event,
+// deduplicated on (object_id, state) so a file awaiting review produces one
+// event per startup rather than one per attempt.
+func (s *Service) journalTitleEditRecovery(ctx context.Context, p *Plan, state, message string) {
+	_, _ = s.db.ExecContext(context.WithoutCancel(ctx), `INSERT INTO activity_events(occurred_at,kind,object_id,title,state)
+		SELECT unixepoch(),'organization',?,?,?
+		WHERE NOT EXISTS (SELECT 1 FROM activity_events WHERE kind='organization' AND object_id=? AND state=?)`,
+		p.ID, message, state, p.ID, state)
+}
+
+// blockInterruptedTitleEdit keeps an unrepaired edit out of the worker queue.
+// The plan keeps its "planned" phase, which holds the library-wide unsafe
+// fence until an operator reviews the file, and the message says why.
+func (s *Service) blockInterruptedTitleEdit(ctx context.Context, p *Plan) {
+	_, _ = s.db.ExecContext(context.WithoutCancel(ctx), `UPDATE organization_plans SET state='failed',message=?,updated_at=unixepoch() WHERE id=? AND state IN ('queued','running')`,
+		"An in-place metadata edit was interrupted and its saved header backup could not be restored. Check the file before retrying.", p.ID)
+}
+
+// recoverInterruptedTitleEdit repairs a registered Matroska file whose
+// in-place metadata edit was interrupted before the plan saved "prepared".
+// The header backup is restored first and the reviewed original is then fully
+// re-verified; it reports whether the registered file is the reviewed original
+// again. The restore only runs while the path still holds the interrupted
+// edit's own post-edit state, so bytes another writer changed after the crash
+// are never overwritten. A failure is journaled and reports false so the
+// caller keeps the unsafe fence instead of accepting a modified file. Caller
+// holds the media gate.
+func (s *Service) recoverInterruptedTitleEdit(ctx context.Context, root *os.Root, p *Plan) bool {
+	r := p.Replacement
+	limit := r.Original.Size
+	if limit > titleHeaderBackupBytes {
+		limit = titleHeaderBackupBytes
+	}
+	if limit <= 0 {
+		s.journalTitleEditRecovery(ctx, p, titleRecoveryUnsafe, "The registered file has no saved content to compare against.")
+		return false
+	}
+	// The header backup is written before mkvpropedit runs. Without a saved
+	// output row and a complete backup copy the edit never started, so the
+	// reviewed original only has to still match its recorded facts.
+	var saved string
+	e := s.db.QueryRowContext(ctx, `SELECT identity FROM organization_outputs WHERE plan_id=? AND destination=? AND identity<>''`, p.ID, r.TagStage).Scan(&saved)
+	if errors.Is(e, sql.ErrNoRows) {
+		return checkSource(context.WithoutCancel(ctx), root, r.Original, false) == nil
+	}
+	if e != nil {
+		s.journalTitleEditRecovery(ctx, p, titleRecoveryUnsafe, "The saved header backup could not be looked up.")
+		return false
+	}
+	stage, e := root.OpenFile(filepath.FromSlash(r.TagStage), os.O_RDWR, 0)
+	if e != nil {
+		// The backup is recorded but gone, so only a full comparison can tell
+		// whether the registered file still holds its reviewed bytes.
+		if checkSource(ctx, root, r.Original, true) == nil {
+			s.journalTitleEditRecovery(ctx, p, titleRecoveryRepaired, "The interrupted edit left the registered file unchanged.")
+			return true
+		}
+		s.journalTitleEditRecovery(ctx, p, titleRecoveryUnsafe, "The saved header backup is missing and the registered file no longer matches the reviewed original.")
+		return false
+	}
+	defer stage.Close()
+	info, e := stage.Stat()
+	if e != nil {
+		s.journalTitleEditRecovery(ctx, p, titleRecoveryUnsafe, "The saved header backup could not be inspected.")
+		return false
+	}
+	if info.Size() != limit {
+		// The backup copy did not finish, so mkvpropedit never ran.
+		return checkSource(context.WithoutCancel(ctx), root, r.Original, false) == nil
+	}
+	actual, e := identity(stage)
+	if e != nil || actual != saved {
+		s.journalTitleEditRecovery(ctx, p, titleRecoveryUnsafe, "The saved header backup was replaced; it was not used to restore the file.")
+		return false
+	}
+	current, e := inspect(root, r.Original.Source)
+	if e != nil {
+		s.journalTitleEditRecovery(ctx, p, titleRecoveryUnsafe, "The registered file could not be inspected for its header backup.")
+		return false
+	}
+	if current.Identity != r.Original.Identity {
+		s.journalTitleEditRecovery(ctx, p, titleRecoveryUnsafe, "The registered path no longer names the reviewed file; the header backup was not applied.")
+		return false
+	}
+	// A crash after the restore but before the next step left the reviewed
+	// original in place: nothing has to be written, and nothing may be.
+	if current.Size == r.Original.Size && current.Mtime == r.Original.Mtime {
+		if e = checkSource(ctx, root, r.Original, true); e == nil {
+			s.journalTitleEditRecovery(ctx, p, titleRecoveryRepaired, "The interrupted edit left the registered file unchanged.")
+			return true
+		}
+	}
+	// The restore overwrites registered bytes, so it may only run while the
+	// path still holds the interrupted edit's own output. A file another
+	// writer changed after the crash is never repaired from the backup.
+	if e = s.checkTitleRestoreTarget(ctx, root, r); e != nil {
+		s.journalTitleEditRecovery(ctx, p, titleRecoveryUnsafe, "The registered file is no longer the interrupted edit's own output; the header backup was not applied: "+e.Error())
+		return false
+	}
+	if e = s.restoreTitleHeader(ctx, root, stage, r); e != nil {
+		s.journalTitleEditRecovery(ctx, p, titleRecoveryUnsafe, "The saved header backup could not be restored: "+e.Error())
+		return false
+	}
+	if e = checkSource(ctx, root, r.Original, true); e != nil {
+		s.journalTitleEditRecovery(ctx, p, titleRecoveryUnsafe, "The restored file does not match the reviewed original: "+e.Error())
+		return false
+	}
+	s.journalTitleEditRecovery(ctx, p, titleRecoveryRepaired, "A crash interrupted an in-place metadata edit; the reviewed original was restored from its header backup.")
+	return true
+}
+
+// RecoverInterruptedTitleEdits repairs every registered file whose in-place
+// Matroska metadata edit was interrupted before the plan saved "prepared", so
+// a resumed plan re-runs against the reviewed original instead of failing on
+// changed bytes, and a failed plan is never called safe while its file still
+// differs. Plans whose repair fails are kept out of the queue with the
+// library-wide unsafe fence held for review.
+func (s *Service) RecoverInterruptedTitleEdits(ctx context.Context) error {
+	rows, err := s.db.QueryContext(ctx, `SELECT snapshot,state FROM organization_plans
+		WHERE json_extract(snapshot,'$.phase')='planned'
+		  AND json_extract(snapshot,'$.replacement.metadata_only')=1`)
+	if err != nil {
+		return err
+	}
+	var plans []Plan
+	for rows.Next() {
+		var raw, state string
+		if err = rows.Scan(&raw, &state); err != nil {
+			rows.Close()
+			return err
+		}
+		var p Plan
+		if json.Unmarshal([]byte(raw), &p) != nil || !interruptedTitleEdit(&p) {
+			continue
+		}
+		// The durable state column is authoritative: Apply records "queued" in
+		// the row without rewriting the snapshot, so the embedded copy can
+		// still say "review" for a plan that already started. Matches readPlan.
+		p.State = state
+		plans = append(plans, p)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	for i := range plans {
+		if err = ctx.Err(); err != nil {
+			return err
+		}
+		p := &plans[i]
+		if p.State != "queued" && p.State != "running" {
+			continue
+		}
+		root, _, e := s.openRoot(p.Root)
+		if e != nil || !s.recoverInterruptedTitleEdit(ctx, root, p) {
+			if root != nil {
+				root.Close()
+			}
+			s.blockInterruptedTitleEdit(ctx, p)
+			continue
+		}
+		root.Close()
 	}
 	return nil
 }

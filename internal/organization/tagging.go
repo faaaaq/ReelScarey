@@ -2,7 +2,9 @@ package organization
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -112,12 +114,11 @@ func (s *Service) previewEmbeddedTitle(ctx context.Context, fileID int64, parent
 	if e = s.prepareChecksums(ctx, root, []int64{fileID}, 0); e != nil {
 		return Plan{}, e
 	}
-	tx, e := s.db.BeginTx(ctx, nil)
-	if e != nil {
-		return Plan{}, e
-	}
-	defer tx.Rollback()
-	before, mediaID, e := replacementMetadata(ctx, tx, fileID)
+	// Read the reviewed facts before opening a transaction: the embedded-title
+	// probe can run FFprobe, which may take seconds on a slow file, and it must
+	// never hold a database transaction (and its SQLite writer) open. The
+	// transaction below re-reads every row and compares it before inserting.
+	before, mediaID, e := replacementMetadata(ctx, s.db, fileID)
 	if e != nil {
 		return Plan{}, e
 	}
@@ -126,17 +127,17 @@ func (s *Service) previewEmbeddedTitle(ctx context.Context, fileID int64, parent
 		return Plan{}, problem("invalid_selection", "Embedded title updates currently support MP4, Matroska, MOV, AVI and WebM files.")
 	}
 	var title string
-	if e = tx.QueryRowContext(ctx, `SELECT title FROM media_items WHERE id=?`, mediaID).Scan(&title); e != nil {
+	if e = s.db.QueryRowContext(ctx, `SELECT title FROM media_items WHERE id=?`, mediaID).Scan(&title); e != nil {
 		return Plan{}, e
 	}
-	youtube, e := youtubeVersion(ctx, tx, fileID)
+	youtube, e := youtubeVersion(ctx, s.db, fileID)
 	if e != nil {
 		return Plan{}, e
 	}
 	if youtube != nil && (youtube.Path != before.Path || youtube.Size != before.Size || youtube.SHA != before.SHA) {
 		return Plan{}, problem("revision_conflict", "YouTube provenance does not match the registered file.")
 	}
-	if e = idle(ctx, tx, mediaID, fileID); e != nil {
+	if e = idle(ctx, s.db, mediaID, fileID); e != nil {
 		return Plan{}, e
 	}
 	old, e := inspect(root, before.Path)
@@ -147,7 +148,7 @@ func (s *Service) previewEmbeddedTitle(ctx context.Context, fileID int64, parent
 		return Plan{}, problem("source_changed", "The registered file changed since import.")
 	}
 	old.SHA = before.SHA
-	episodes, e := s.episodes(ctx, tx, fileID)
+	episodes, e := s.episodes(ctx, s.db, fileID)
 	if e != nil {
 		return Plan{}, e
 	}
@@ -169,6 +170,44 @@ func (s *Service) previewEmbeddedTitle(ctx context.Context, fileID int64, parent
 	// inspection found none. The plan snapshot is the durable change record
 	// for an update that keeps no copy of the video.
 	previousTitle := s.readEmbeddedTitle(ctx, root, before.Path, before.Probe)
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return Plan{}, e
+	}
+	defer tx.Rollback()
+	// Fence the review: a concurrent import, edit or provenance rewrite since
+	// the reads above must fail the preview instead of being overwritten.
+	current, currentMedia, e := replacementMetadata(ctx, tx, fileID)
+	if e != nil {
+		return Plan{}, e
+	}
+	if currentMedia != mediaID || !reflect.DeepEqual(current, before) {
+		return Plan{}, problem("revision_conflict", "The registered file changed during the title review.")
+	}
+	var currentTitle string
+	if e = tx.QueryRowContext(ctx, `SELECT title FROM media_items WHERE id=?`, mediaID).Scan(&currentTitle); e != nil {
+		return Plan{}, e
+	}
+	if currentTitle != title {
+		return Plan{}, problem("revision_conflict", "The title metadata changed during the title review.")
+	}
+	currentYouTube, e := youtubeVersion(ctx, tx, fileID)
+	if e != nil {
+		return Plan{}, e
+	}
+	if !reflect.DeepEqual(currentYouTube, youtube) {
+		return Plan{}, problem("revision_conflict", "YouTube provenance changed during the title review.")
+	}
+	currentEpisodes, e := s.episodes(ctx, tx, fileID)
+	if e != nil {
+		return Plan{}, e
+	}
+	if !reflect.DeepEqual(currentEpisodes, episodes) {
+		return Plan{}, problem("revision_conflict", "Episode mappings changed during the title review.")
+	}
+	if e = idle(ctx, tx, mediaID, fileID); e != nil {
+		return Plan{}, e
+	}
 	state := "review"
 	if auto {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM video_title_updates WHERE media_file_id=?`, fileID); err != nil {
@@ -212,8 +251,10 @@ func matroskaTitleExtension(extension string) bool {
 
 // backupTitleHeader copies the leading bytes of the source into the journal
 // stage. Re-entrant prepare runs keep the existing backup: the source header
-// may be mid-edit, so its current bytes are not a valid recovery copy.
-func (s *Service) backupTitleHeader(ctx context.Context, stage, source *os.File, r *Replacement) error {
+// may be mid-edit, so its current bytes are not a valid recovery copy. The
+// backup's checksum is journaled with the plan so a restore can prove the
+// stage still holds these bytes.
+func (s *Service) backupTitleHeader(ctx context.Context, p *Plan, stage, source *os.File, r *Replacement) error {
 	limit := r.Original.Size
 	if limit > titleHeaderBackupBytes {
 		limit = titleHeaderBackupBytes
@@ -221,8 +262,17 @@ func (s *Service) backupTitleHeader(ctx context.Context, stage, source *os.File,
 	if limit <= 0 {
 		return problem("unsafe_path", "The registered file has no content to back up.")
 	}
-	if info, e := stage.Stat(); e != nil {
+	info, e := stage.Stat()
+	if e != nil {
 		return e
+	}
+	if info.Size() == limit && r.BackupSHA != "" {
+		// A re-entrant prepare keeps a completed backup, but only while the
+		// stage still holds the bytes recorded with it. A fallback remux
+		// writes its own output into this same stage file.
+		if e = checkTitleHeaderBackup(stage, r); e != nil {
+			return e
+		}
 	} else if info.Size() != limit {
 		// A fresh prepare leaves the stage empty; a re-entrant prepare keeps a
 		// completed backup. Otherwise the backup is rewritten from the source,
@@ -252,14 +302,63 @@ func (s *Service) backupTitleHeader(ctx context.Context, stage, source *os.File,
 		return e
 	}
 	r.BackupIdentity = id
-	return nil
+	// Checksum the backup now that it is complete. A fallback remux may reuse
+	// this stage file later, and a restore must never mistake those bytes for
+	// the reviewed header.
+	if _, e = stage.Seek(0, io.SeekStart); e != nil {
+		return e
+	}
+	digest := sha256.New()
+	if n, e := io.Copy(digest, io.LimitReader(stage, limit)); e != nil {
+		return e
+	} else if n != limit {
+		return problem("staging_conflict", "The saved header backup is shorter than the reviewed file size.")
+	}
+	if _, e = stage.Seek(0, io.SeekStart); e != nil {
+		return e
+	}
+	r.BackupSHA = hex.EncodeToString(digest.Sum(nil))
+	return s.recordReplacementFacts(ctx, p)
+}
+
+// recordReplacementFacts makes the current Replacement facts durable without
+// changing the plan's phase or its durable state. In-place edits use it to
+// journal the header backup and the post-edit state before the crash window
+// that follows them.
+func (s *Service) recordReplacementFacts(ctx context.Context, p *Plan) error {
+	raw, e := json.Marshal(p)
+	if e != nil {
+		return e
+	}
+	_, e = s.db.ExecContext(ctx, `UPDATE organization_plans SET snapshot=?,updated_at=unixepoch() WHERE id=?`, string(raw), p.ID)
+	return e
+}
+
+// recordInPlacePostEdit journals the state an in-place edit left on the
+// registered file before the plan may save "prepared". The in-memory copy is
+// cleared right after: "prepared" carries the same facts as Incoming/After, so
+// only a crash in this window needs the separate record.
+func (s *Service) recordInPlacePostEdit(ctx context.Context, p *Plan, edited Companion) error {
+	r := p.Replacement
+	r.PostEdit = &Companion{Source: r.Original.Source, Size: edited.Size, Mtime: edited.Mtime, Identity: edited.Identity, SHA: edited.SHA, Observation: edited.Observation}
+	e := s.recordReplacementFacts(ctx, p)
+	r.PostEdit = nil
+	return e
 }
 
 // restoreTitleHeader repairs a file whose in-place edit was interrupted or
 // refused: the backup bytes go back to offset zero, the file is truncated to
 // its reviewed size, and the modification time is restored so the reviewed
-// facts match again.
-func (s *Service) restoreTitleHeader(root *os.Root, stage *os.File, r *Replacement) error {
+// facts match again. A restore overwrites registered bytes, so it only runs
+// while the path still holds the interrupted edit's own output and the journal
+// stage still holds the bytes copied at backup time.
+func (s *Service) restoreTitleHeader(ctx context.Context, root *os.Root, stage *os.File, r *Replacement) error {
+	if e := s.checkTitleRestoreTarget(ctx, root, r); e != nil {
+		return e
+	}
+	if e := checkTitleHeaderBackup(stage, r); e != nil {
+		return e
+	}
 	if _, e := stage.Seek(0, io.SeekStart); e != nil {
 		return e
 	}
@@ -285,9 +384,108 @@ func (s *Service) restoreTitleHeader(root *os.Root, stage *os.File, r *Replaceme
 		return e
 	}
 	f.Close()
-	full := filepath.Join(root.Name(), filepath.FromSlash(r.Original.Source))
+	// Restore the reviewed modification time so the plan's facts match again.
+	// The platform call stays inside the media root handle.
 	mtime := time.Unix(0, r.Original.Mtime)
-	return os.Chtimes(full, mtime, mtime)
+	return root.Chtimes(filepath.FromSlash(r.Original.Source), mtime, mtime)
+}
+
+// checkTitleRestoreTarget refuses to write the saved header backup over a file
+// that is not the one the interrupted edit left behind. Another writer, a
+// manual edit or a replaced path must never be overwritten by a repair.
+func (s *Service) checkTitleRestoreTarget(ctx context.Context, root *os.Root, r *Replacement) error {
+	current, e := inspect(root, r.Original.Source)
+	if e != nil {
+		return e
+	}
+	if current.Identity != r.Original.Identity {
+		return problem("source_changed", "The registered path no longer names the reviewed file; the header backup was not applied.")
+	}
+	if expected, recorded := titleEditPostEditState(r); recorded {
+		if current.Size != expected.Size || current.Mtime != expected.Mtime {
+			return problem("source_changed", "The registered file changed after the interrupted metadata edit; the header backup was not applied.")
+		}
+		return verifyTitleEditState(ctx, root, expected)
+	}
+	// No post-edit record: the editor was interrupted before it could journal
+	// its result, so only the shape a header-only rewrite can leave is
+	// provable. A file smaller than the reviewed original or older than it is
+	// not that edit's own output, so the backup is not applied.
+	if current.Mtime < r.Original.Mtime || current.Size > r.Original.Size+titleHeaderBackupBytes {
+		return problem("source_changed", "The registered file is not the interrupted metadata edit's own output; the header backup was not applied.")
+	}
+	return nil
+}
+
+// titleEditPostEditState returns the recorded facts of the state an in-place
+// Matroska edit left on the registered file. Incoming still names the reviewed
+// original until "prepared" is saved, so a record that only repeats the
+// original facts is not a post-edit state.
+func titleEditPostEditState(r *Replacement) (Companion, bool) {
+	if r.PostEdit != nil {
+		return *r.PostEdit, true
+	}
+	for _, c := range []Companion{r.Incoming, r.After.companion(r.Original.Source)} {
+		if c.Size <= 0 || c.Identity == "" || c.Mtime == 0 {
+			continue
+		}
+		if c.Size != r.Original.Size || c.Mtime != r.Original.Mtime || c.Identity != r.Original.Identity {
+			return c, true
+		}
+	}
+	return Companion{}, false
+}
+
+// verifyTitleEditState re-reads the registered file's content against a
+// recorded post-edit state, so a same-size edit by another writer is refused
+// even when size and modification time still line up.
+func verifyTitleEditState(ctx context.Context, root *os.Root, c Companion) error {
+	if c.SHA == "" && c.Observation == nil {
+		return nil
+	}
+	f, e := root.Open(filepath.FromSlash(c.Source))
+	if e != nil {
+		return e
+	}
+	defer f.Close()
+	if c.SHA != "" {
+		digest, e := hash(ctx, f)
+		if e != nil {
+			return e
+		}
+		if digest != c.SHA {
+			return problem("source_changed", "The registered file no longer matches the interrupted metadata edit; the header backup was not applied.")
+		}
+		return nil
+	}
+	raw, _ := json.Marshal(c.Observation)
+	if e := filecheck.Verify(ctx, f, string(raw)); e != nil {
+		return problem("source_changed", "The sampled content of the registered file changed after the interrupted metadata edit; the header backup was not applied.")
+	}
+	return nil
+}
+
+// checkTitleHeaderBackup proves the journal stage still holds the bytes copied
+// when the header was backed up. A fallback remux reuses the same stage file,
+// and its output must never be restored into the registered media.
+func checkTitleHeaderBackup(stage *os.File, r *Replacement) error {
+	if r.BackupSHA == "" {
+		return nil
+	}
+	if _, e := stage.Seek(0, io.SeekStart); e != nil {
+		return e
+	}
+	digest := sha256.New()
+	if _, e := io.Copy(digest, io.LimitReader(stage, titleHeaderBackupBytes)); e != nil {
+		return e
+	}
+	if _, e := stage.Seek(0, io.SeekStart); e != nil {
+		return e
+	}
+	if hex.EncodeToString(digest.Sum(nil)) != r.BackupSHA {
+		return problem("staging_conflict", "The saved header backup changed after it was written; it was not used to restore the file.")
+	}
+	return nil
 }
 
 // fileDigest hashes a registered file once for the catalog's change detection.
@@ -298,6 +496,31 @@ func (s *Service) fileDigest(ctx context.Context, root *os.Root, name string) (s
 	}
 	defer f.Close()
 	return hash(ctx, f)
+}
+
+// titleEditTarget resolves the absolute path a header editor must receive and
+// re-verifies, as the last filesystem step before the call, that the
+// registered path still names the reviewed file. mkvpropedit opens its own
+// handle on an absolute path, so a swap between the review-time check and that
+// open would otherwise edit a different file.
+func titleEditTarget(root *os.Root, r *Replacement) (string, error) {
+	f, e := root.Open(filepath.FromSlash(r.Original.Source))
+	if e != nil {
+		return "", e
+	}
+	id, idErr := identity(f)
+	info, statErr := f.Stat()
+	f.Close()
+	if idErr != nil {
+		return "", idErr
+	}
+	if statErr != nil {
+		return "", statErr
+	}
+	if id != r.Original.Identity || info.Size() != r.Original.Size {
+		return "", problem("source_changed", "The registered file changed before the in-place metadata edit.")
+	}
+	return filepath.Abs(filepath.Join(root.Name(), filepath.FromSlash(r.Original.Source)))
 }
 
 func (s *Service) prepareEmbeddedTitle(ctx context.Context, root *os.Root, p *Plan) error {
@@ -392,17 +615,25 @@ func (s *Service) prepareEmbeddedTitle(ctx context.Context, root *os.Root, p *Pl
 		return s.disableEmbeddedTracks(ctx, root, stage, source, p, saved)
 	}
 	if len(r.DropStreams) == 0 && matroskaTitleExtension(ext) && s.inPlaceTagger != nil && links == 1 {
-		if e = s.backupTitleHeader(ctx, stage, source, r); e != nil {
+		if e = s.backupTitleHeader(ctx, p, stage, source, r); e != nil {
 			return e
 		}
-		fullPath := filepath.Join(root.Name(), filepath.FromSlash(r.Original.Source))
-		// mkvpropedit opens its own handle on the path.
+		fullPath, e := titleEditTarget(root, r)
+		if e != nil {
+			return e
+		}
+		// mkvpropedit opens its own handle on the absolute path; the source
+		// handle is closed so nothing holds the file during the edit.
 		source.Close()
 		probe, err := s.inPlaceTagger(ctx, fullPath, ext, r.TagTitle, r.Original.Size)
 		if err != nil {
-			if restoreErr := s.restoreTitleHeader(root, stage, r); restoreErr != nil {
+			if restoreErr := s.restoreTitleHeader(ctx, root, stage, r); restoreErr != nil {
 				return problem("staging_conflict", "The in-place title edit failed and the saved header backup could not be restored: "+restoreErr.Error())
 			}
+			// The fallback below overwrites this stage with remux output. The
+			// journaled checksum stays on the plan, so a crash here can prove
+			// the stage no longer holds the header backup and refuses to
+			// restore those bytes.
 			// Fall back to the verified remux stage for this file; the slow
 			// path below reopens the restored source and rewrites the stage.
 			if source, e = root.Open(filepath.FromSlash(r.Original.Source)); e != nil {
@@ -416,6 +647,10 @@ func (s *Service) prepareEmbeddedTitle(ctx context.Context, root *os.Root, p *Pl
 			}
 			digest, e := s.fileDigest(ctx, root, r.Original.Source)
 			if e != nil {
+				return e
+			}
+			edited.SHA = digest
+			if e = s.recordInPlacePostEdit(ctx, p, edited); e != nil {
 				return e
 			}
 			r.InPlace = true
@@ -484,14 +719,19 @@ func (s *Service) prepareEmbeddedTitle(ctx context.Context, root *os.Root, p *Pl
 // The caller holds the media gate and the shared stage owns header recovery.
 func (s *Service) editEmbeddedTrackMetadata(ctx context.Context, root *os.Root, stage, source *os.File, p *Plan, saved string) error {
 	r := p.Replacement
-	if e := s.backupTitleHeader(ctx, stage, source, r); e != nil {
+	if e := s.backupTitleHeader(ctx, p, stage, source, r); e != nil {
 		return e
 	}
-	fullPath := filepath.Join(root.Name(), filepath.FromSlash(r.Original.Source))
+	fullPath, e := titleEditTarget(root, r)
+	if e != nil {
+		return e
+	}
+	// mkvpropedit opens its own handle on the absolute path; the source handle
+	// is closed so nothing holds the file during the edit.
 	source.Close()
 	probe, err := s.matroskaTrackEditor(ctx, fullPath, r.Before.Probe, r.TrackEdits, r.Original.Size)
 	if err != nil {
-		if restoreErr := s.restoreTitleHeader(root, stage, r); restoreErr != nil {
+		if restoreErr := s.restoreTitleHeader(ctx, root, stage, r); restoreErr != nil {
 			return problem("staging_conflict", "The in-place track edit failed and the saved header backup could not be restored: "+restoreErr.Error())
 		}
 		return err
@@ -502,6 +742,10 @@ func (s *Service) editEmbeddedTrackMetadata(ctx context.Context, root *os.Root, 
 	}
 	digest, e := s.fileDigest(ctx, root, r.Original.Source)
 	if e != nil {
+		return e
+	}
+	edited.SHA = digest
+	if e = s.recordInPlacePostEdit(ctx, p, edited); e != nil {
 		return e
 	}
 	r.InPlace = true
@@ -523,16 +767,20 @@ func (s *Service) editEmbeddedTrackMetadata(ctx context.Context, root *os.Root, 
 // second copy of the video. Caller holds the media gate.
 func (s *Service) disableEmbeddedTracks(ctx context.Context, root *os.Root, stage, source *os.File, p *Plan, saved string) error {
 	r := p.Replacement
-	if e := s.backupTitleHeader(ctx, stage, source, r); e != nil {
+	if e := s.backupTitleHeader(ctx, p, stage, source, r); e != nil {
 		return e
 	}
-	fullPath := filepath.Join(root.Name(), filepath.FromSlash(r.Original.Source))
-	// mkvpropedit opens its own handle on the path.
+	fullPath, e := titleEditTarget(root, r)
+	if e != nil {
+		return e
+	}
+	// mkvpropedit opens its own handle on the absolute path; the source handle
+	// is closed so nothing holds the file during the edit.
 	source.Close()
 	reportWork(ctx, "Editing and verifying MKV header", 0, 0)
 	probe, err := s.matroskaDisabler(ctx, fullPath, r.Before.Probe, r.DisableStreams, r.Original.Size)
 	if err != nil {
-		if restoreErr := s.restoreTitleHeader(root, stage, r); restoreErr != nil {
+		if restoreErr := s.restoreTitleHeader(ctx, root, stage, r); restoreErr != nil {
 			return problem("staging_conflict", "The in-place track edit failed and the saved header backup could not be restored: "+restoreErr.Error())
 		}
 		return err
@@ -558,6 +806,10 @@ func (s *Service) disableEmbeddedTracks(ctx context.Context, root *os.Root, stag
 		if e != nil {
 			return e
 		}
+		edited.SHA = digest
+	}
+	if e = s.recordInPlacePostEdit(ctx, p, edited); e != nil {
+		return e
 	}
 	r.InPlace = true
 	r.Incoming = edited

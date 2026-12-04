@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"testing"
 	"time"
 )
@@ -51,7 +52,11 @@ func TestWorkerDrainBoundsStalledWorker(t *testing.T) {
 		t.Fatalf("join returned before the deadline (%v)", elapsed)
 	}
 	workers.mu.Lock()
+	stalled := slices.Contains(workers.timedOut, "stalled")
 	workers.mu.Unlock()
+	if !stalled {
+		t.Fatal("the stalled worker was not recorded as timed out")
+	}
 	// A second join after the deadline must return immediately, so the rest
 	// of shutdown is never delayed by earlier wedged workers.
 	start = time.Now()

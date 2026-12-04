@@ -770,10 +770,28 @@ func (s *Service) Run(ctx context.Context) {
 	if err := s.RecoverStagedRemovals(ctx); err != nil {
 		s.journalRecoverySkipped(ctx)
 	}
+	// Repair registered files whose in-place metadata edit was interrupted
+	// before its plan saved "prepared" (mkvpropedit writes first). It runs
+	// before the claim loop so a resumed plan re-verifies the restored original.
+	// The sweep writes to registered files, so it takes the same media read
+	// gate ordinary media workers and claimed plans use; the inner repair
+	// never takes it again because recordSafePhases reaches it under a claimed
+	// run that already holds the gate.
+	unlockMedia := ReadMedia()
+	titleRecoveryErr := s.RecoverInterruptedTitleEdits(ctx)
+	unlockMedia()
+	if titleRecoveryErr != nil {
+		s.journalRecoverySkipped(ctx)
+	}
 	// A failed plan that never wrote to the library must not keep the
 	// library-wide unsafe fence after a restart; the sweep only clears plans
-	// whose files verify safe.
-	if err := s.reconcileFailedPlanSafety(ctx); err != nil {
+	// whose files verify safe. It can reach the interrupted in-place title
+	// repair through recordSafePhases, so it holds the media read gate here,
+	// before any worker starts; the claimed path already holds it.
+	unlockReconcile := ReadMedia()
+	reconcileErr := s.reconcileFailedPlanSafety(ctx)
+	unlockReconcile()
+	if reconcileErr != nil {
 		s.journalSafetyReconcileSkipped(ctx)
 	}
 	ticker := time.NewTicker(2 * time.Second)
@@ -1029,15 +1047,25 @@ func (s *Service) recordSafePhases(ctx context.Context, p *Plan) {
 	}
 	if p.Replacement != nil && (p.Phase == "planned" || p.Phase == "prepared") {
 		// A replacement outside a cleanup batch writes nothing before it saves
-		// "prepared", so a failure in "planned" leaves the library untouched
-		// even when the reviewed source has since changed. Requiring the source
-		// to still match would leave that plan unsafe forever, and an unsafe
-		// journal stops every acquisition and organization job library-wide
-		// with no owner action able to clear it. A cleanup batch reuses
-		// "planned" between videos after writing, so it keeps the check.
+		// "prepared" — except an in-place Matroska metadata edit, whose
+		// mkvpropedit call changes the registered file before "prepared" is
+		// durable. That window is repaired from the journaled header backup and
+		// only then allowed to be safe; if the repair fails the plan keeps its
+		// unsafe fence for review. A cleanup batch reuses "planned" between
+		// videos after writing, so it keeps the source check.
 		if p.TrackCleanup == nil && p.Phase == "planned" {
-			if err := s.savePhase(ctx, p, "failed_safe"); err != nil {
-				journal()
+			safe := true
+			if interruptedTitleEdit(p) {
+				safe = false
+				if root, _, err := s.openRoot(p.Root); err == nil {
+					safe = s.recoverInterruptedTitleEdit(ctx, root, p)
+					root.Close()
+				}
+			}
+			if safe {
+				if err := s.savePhase(ctx, p, "failed_safe"); err != nil {
+					journal()
+				}
 			}
 		} else if root, _, err := s.openRoot(p.Root); err == nil {
 			// No source deletion occurs in these phases. Avoid an unbounded

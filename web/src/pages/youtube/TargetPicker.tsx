@@ -2,6 +2,7 @@ import type { FormEvent } from "react";
 import { Button, TextField } from "@radix-ui/themes";
 import type { LibraryPage, TVSeries, TVSeasonDetails } from "../../api";
 import { RequestState } from "../../components";
+import { Pager } from "../../ui";
 import type { Collection, Resource, Target } from "./types";
 
 /** Destination chooser for a reviewed single-video download. */
@@ -161,28 +162,22 @@ export function TargetPicker(props: {
                   ))}
                 </select>
               </label>
-              <div className="rs-form-actions">
-                <Button
-                  size="1"
-                  variant="soft"
-                  disabled={busy || page <= 1}
-                  onClick={() => setPage(page - 1)}
-                >
-                  Previous
-                </Button>
-                <Button
-                  size="1"
-                  variant="soft"
-                  disabled={
-                    busy ||
-                    !library.data ||
-                    page * library.data.limit >= library.data.total
-                  }
-                  onClick={() => setPage(page + 1)}
-                >
-                  More
-                </Button>
-              </div>
+              {library.data && (
+                <div className="rs-form-actions">
+                  {/* /library is page-based (page/total/limit), so a numbered
+                      pager replaces the visible results instead of appending. */}
+                  <Pager
+                    page={page}
+                    total={library.data.total}
+                    pageSize={library.data.limit}
+                    onPage={setPage}
+                    previousText="Previous"
+                    nextText="More"
+                    disabled={busy}
+                    label="Library title pages"
+                  />
+                </div>
+              )}
             </>
           )}
           {kind === "episode" && media && (

@@ -1,11 +1,11 @@
 import type { ReactNode } from "react";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { Theme } from "@radix-ui/themes";
 import { expect, it, vi } from "vitest";
 import App from "../App";
-import { pageTitle } from "../navigation";
+import { activeChild, navigation, pageTitle, type Place } from "../navigation";
 vi.mock("../auth", () => ({
   AuthGate: ({ children }: { children: ReactNode }) => children,
   useAuth: () => ({
@@ -20,6 +20,9 @@ vi.mock("../pages/MetadataRefresh", () => ({
 }));
 vi.mock("../pages/DownloadClients", () => ({
   DownloadClients: () => <h1>Download clients</h1>,
+}));
+vi.mock("../pages/Settings", () => ({
+  Settings: () => <h1>Settings</h1>,
 }));
 it.each([
   ["/storage", "Storage"],
@@ -71,4 +74,76 @@ it("returns keyboard focus when navigation closes and focuses content after a ro
   await screen.findByRole("heading", { name: "Settings" });
   await waitFor(() => expect(screen.getByRole("main")).toHaveFocus());
   expect(toggle).toHaveAttribute("aria-expanded", "false");
+});
+
+it("names a saved job route", () => {
+  expect(pageTitle("/jobs/42")).toBe("Job monitor");
+});
+
+const navigationPaths = Array.from(
+  new Set(
+    navigation
+      .flatMap((item) => [
+        item.to,
+        ...(item.children ?? []).map((child) => child.to),
+      ])
+      .map((to) => to.split(/[?#]/, 1)[0]),
+  ),
+);
+
+it.each(navigationPaths)("gives %s a real page title", (path) => {
+  expect(pageTitle(path)).not.toBe("Page not found");
+});
+
+const settingsChildren =
+  navigation.find((item) => item.to === "/settings")?.children ?? [];
+
+it.each(
+  settingsChildren.map((child) => [child.to.split(/[?#]/, 1)[0], child.label]),
+)("activates exactly the %s settings child (%s)", (path, label) => {
+  const place: Place = { pathname: path, search: "" };
+  expect(activeChild(settingsChildren, place)?.label).toBe(label);
+});
+
+it("prefers the longest matching child for nested routes", () => {
+  const systemChildren =
+    navigation.find((item) => item.to === "/system")?.children ?? [];
+  const insights: Place = { pathname: "/storage/insights", search: "" };
+  expect(activeChild(systemChildren, insights)?.label).toBe("Storage insights");
+
+  const activityChildren =
+    navigation.find((item) => item.to === "/activity")?.children ?? [];
+  const blacklist: Place = { pathname: "/releases/blacklist", search: "" };
+  expect(activeChild(activityChildren, blacklist)?.label).toBe(
+    "Release blacklist",
+  );
+});
+
+it("ignores query strings and hashes when matching children", () => {
+  const place: Place = { pathname: "/settings/general", search: "?from=nav" };
+  expect(activeChild(settingsChildren, place)?.label).toBe("General");
+  const childWithQuery = [
+    { label: "General", to: "/settings/general?tab=1#top" },
+  ];
+  expect(activeChild(childWithQuery, place)?.label).toBe("General");
+});
+
+it("marks only the active child as current, not its parent section", async () => {
+  render(
+    <Theme>
+      <MemoryRouter initialEntries={["/settings/general"]}>
+        <App />
+      </MemoryRouter>
+    </Theme>,
+  );
+  await screen.findByRole("heading", { name: "Settings" });
+  const nav = screen.getByRole("navigation", { name: "Main navigation" });
+  const current = within(nav)
+    .getAllByRole("link")
+    .filter((link) => link.getAttribute("aria-current") === "page");
+  expect(current).toHaveLength(1);
+  expect(current[0]).toHaveTextContent("General");
+  expect(screen.getByRole("link", { name: "Settings" })).not.toHaveAttribute(
+    "aria-current",
+  );
 });

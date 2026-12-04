@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
@@ -299,7 +300,21 @@ func (s *Service) RetryEdit(ctx context.Context, id string) error {
 	}
 	return nil
 }
-func (s *Service) ProcessEdit(ctx context.Context) (bool, error) {
+func (s *Service) ProcessEdit(ctx context.Context) (processed bool, err error) {
+	var running SubtitleEdit
+	// A panic in a reviewed edit must not escape the job goroutine or leave
+	// the edit leased as running; record a bounded blocked state instead.
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Default().Error("subtitle edit panicked", "edit_id", running.ID, "panic", r)
+			if running.ID != "" {
+				finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+				_, _ = s.db.ExecContext(finish, `UPDATE subtitle_edits SET state='blocked',lease_owner='',lease_until=0,message=? WHERE id=? AND lease_owner=?`, jobPanicMessage, running.ID, running.owner)
+				cancel()
+			}
+			processed, err = running.ID != "", &Error{Code: "job_panicked", Message: jobPanicMessage}
+		}
+	}()
 	var n int
 	if e := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM subtitle_edits WHERE state IN ('queued','running') AND lease_until<?`, s.now().Unix()).Scan(&n); e != nil || n == 0 {
 		return false, e
@@ -316,6 +331,7 @@ func (s *Service) ProcessEdit(ctx context.Context) (bool, error) {
 	if e != nil {
 		return false, e
 	}
+	running = v
 	e = s.executeEdit(ctx, &v)
 	finish, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()

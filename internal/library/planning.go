@@ -75,6 +75,33 @@ type PlanningPage struct {
 
 // These are catalog facts, not a disk scan or download eligibility assertion.
 // EXISTS avoids multiplying shared episode files or multi-target downloads.
+// planningMaterializedTable is a connection-local scratch table. Wanted and
+// Calendar materialise the request's filtered planning rows once and reuse them
+// for the status counts, coverage, total and page reads instead of evaluating
+// the CTE four times. It holds no catalog facts and is dropped before commit.
+const planningMaterializedTable = "planning_rows"
+
+// planningReadHook is a test seam invoked after BEGIN and before the planning
+// CTE runs, so a test can prove a concurrent writer is not blocked by the open
+// read transaction. It is nil in production.
+var planningReadHook func()
+
+// planningPageQuery enriches one materialised page row with the runtime, series
+// status and metadata timestamps that used to need one query per row. Every
+// join is a primary-key lookup, so a page costs one statement rather than up to
+// 51. Episode runtime is preferred for TV rows and the movie runtime for movies,
+// matching the previous per-row CASE expression.
+const planningPageQuery = `SELECT planning_rows.kind,planning_rows.media_id,planning_rows.episode_id,planning_rows.title,planning_rows.year,planning_rows.episode_title,planning_rows.season,planning_rows.episode,planning_rows.date,planning_rows.release_kind,planning_rows.theatrical_date,planning_rows.digital_date,planning_rows.physical_date,planning_rows.monitored,planning_rows.monitoring_reason,planning_rows.available,planning_rows.status,planning_rows.download_id,planning_rows.download_state,planning_rows.protocol,planning_rows.poster_path,planning_rows.movie_version,planning_rows.overview,
+CASE WHEN planning_rows.episode_id IS NOT NULL THEN episode_meta.runtime_minutes ELSE movie_meta.runtime_minutes END,
+COALESCE(series_meta.series_status,''),
+MAX(COALESCE(refresh_meta.last_success,0),COALESCE(enrichment_meta.updated_at,0))
+FROM planning_rows
+LEFT JOIN (SELECT id,runtime_minutes FROM episodes) episode_meta ON episode_meta.id=planning_rows.episode_id
+LEFT JOIN (SELECT id,runtime_minutes FROM media_items) movie_meta ON movie_meta.id=planning_rows.media_id
+LEFT JOIN (SELECT media_id,series_status FROM series_details) series_meta ON series_meta.media_id=planning_rows.media_id
+LEFT JOIN (SELECT media_id,last_success FROM metadata_refresh_state) refresh_meta ON refresh_meta.media_id=planning_rows.media_id
+LEFT JOIN (SELECT media_id,updated_at FROM media_enrichment) enrichment_meta ON enrichment_meta.media_id=planning_rows.media_id`
+
 const planningCTE = `WITH clock AS (SELECT ? AS today), modes AS (SELECT ? AS calendar), movie_base AS (
  SELECT m.id,m.title,m.year,m.release_date,m.theatrical_release_date,m.digital_release_date,m.physical_release_date,m.poster_path,m.overview,m.monitored,
  EXISTS(SELECT 1 FROM media_files f WHERE f.movie_id=m.id AND (mv.version='' OR (mv.version='hd' AND f.video_resolution BETWEEN 1 AND 1080) OR (mv.version='uhd' AND f.video_resolution=2160))) AS available,
@@ -173,18 +200,56 @@ func (s *Store) planning(ctx context.Context, f PlanningFilter, now time.Time, c
 	if calendar {
 		calendarValue = 1
 	}
-	args := []any{out.AsOfDate, calendarValue, f.Kind, f.Kind, f.OnlyMonitored, match, match}
+	baseArgs := []any{out.AsOfDate, calendarValue, f.Kind, f.Kind, f.OnlyMonitored, match, match}
 	scope := ` WHERE available=0`
+	var scopeArgs []any
 	if calendar {
 		scope = ` WHERE date>=? AND date<=? AND (?='all' OR release_kind=?)`
-		args = append(args, f.Month+"-01", monthEnd, f.Release, f.Release)
+		scopeArgs = []any{f.Month + "-01", monthEnd, f.Release, f.Release}
 	}
-	tx, e := s.db.BeginTx(ctx, nil)
+	// A deferred read transaction on one pinned connection never takes the
+	// database write lock. The previous BEGIN IMMEDIATE transaction (the pool's
+	// _txlock default) could stall every writer for the 5 s busy timeout behind
+	// a slow planning read. BEGIN alone only opens a read snapshot; the scratch
+	// table lives in the connection-local temp database, and ROLLBACK on every
+	// error or panic guarantees no transaction returns to the pool open.
+	conn, e := s.db.Conn(ctx)
 	if e != nil {
 		return out, e
 	}
-	defer tx.Rollback()
-	rows, e := tx.QueryContext(ctx, planningCTE+`SELECT status,COUNT(*) FROM filtered`+scope+` GROUP BY status`, args...)
+	defer conn.Close()
+	inTx := false
+	rollback := func() {
+		if !inTx {
+			return
+		}
+		inTx = false
+		_, _ = conn.ExecContext(context.WithoutCancel(ctx), `ROLLBACK`)
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			rollback()
+			panic(r)
+		}
+		rollback()
+	}()
+	if _, e = conn.ExecContext(ctx, `BEGIN`); e != nil {
+		return out, e
+	}
+	inTx = true
+	// One evaluation of the planning CTE feeds every read below. The scratch
+	// table is connection-local, holds no catalog facts and is dropped before
+	// the transaction commits; a rolled-back request can never leak it.
+	if _, e = conn.ExecContext(ctx, `DROP TABLE IF EXISTS temp.`+planningMaterializedTable); e != nil {
+		return out, e
+	}
+	if _, e = conn.ExecContext(ctx, `CREATE TEMP TABLE `+planningMaterializedTable+` AS `+planningCTE+`SELECT * FROM filtered`, baseArgs...); e != nil {
+		return out, e
+	}
+	if planningReadHook != nil {
+		planningReadHook()
+	}
+	rows, e := conn.QueryContext(ctx, `SELECT status,COUNT(*) FROM `+planningMaterializedTable+scope+` GROUP BY status`, scopeArgs...)
 	if e != nil {
 		return out, e
 	}
@@ -215,29 +280,29 @@ func (s *Store) planning(ctx context.Context, f PlanningFilter, now time.Time, c
 	if e != nil {
 		return out, e
 	}
-	if e = tx.QueryRowContext(ctx, planningCTE+`SELECT COUNT(*) FROM filtered WHERE status='undated'`, args[:7]...).Scan(&out.Coverage.Undated); e != nil {
+	if e = conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+planningMaterializedTable+` WHERE status='undated'`).Scan(&out.Coverage.Undated); e != nil {
 		return out, e
 	}
 	if f.Kind != "movie" {
-		e = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM seasons s JOIN media_items m ON m.id=s.series_id WHERE s.loaded_at='' AND (?=0 OR (m.monitored=1 AND s.monitored=1)) AND m.title LIKE ? ESCAPE '\'`, f.OnlyMonitored, match).Scan(&out.Coverage.UnloadedSeasons)
+		e = conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM seasons s JOIN media_items m ON m.id=s.series_id WHERE s.loaded_at='' AND (?=0 OR (m.monitored=1 AND s.monitored=1)) AND m.title LIKE ? ESCAPE '\'`, f.OnlyMonitored, match).Scan(&out.Coverage.UnloadedSeasons)
 		if e != nil {
 			return out, e
 		}
 	}
 	selected := scope + ` AND (?='all' OR status=?)`
-	selectedArgs := append(append([]any{}, args...), f.Status, f.Status)
-	if e = tx.QueryRowContext(ctx, planningCTE+`SELECT COUNT(*) FROM filtered`+selected, selectedArgs...).Scan(&out.Total); e != nil {
+	selectedArgs := append(append([]any{}, scopeArgs...), f.Status, f.Status)
+	if e = conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+planningMaterializedTable+selected, selectedArgs...).Scan(&out.Total); e != nil {
 		return out, e
 	}
-	selectedArgs = append(selectedArgs, out.Limit, (out.Page-1)*out.Limit)
-	rows, e = tx.QueryContext(ctx, planningCTE+`SELECT kind,media_id,episode_id,title,year,episode_title,season,episode,date,release_kind,theatrical_date,digital_date,physical_date,monitored,monitoring_reason,available,status,download_id,download_state,protocol,poster_path,movie_version,overview FROM filtered`+selected+` ORDER BY date='',date,release_kind,`+titleSortExpr+` COLLATE NOCASE,media_id,COALESCE(episode_id,0),movie_version LIMIT ? OFFSET ?`, selectedArgs...)
+	pageArgs := append(append([]any{}, selectedArgs...), out.Limit, (out.Page-1)*out.Limit)
+	rows, e = conn.QueryContext(ctx, planningPageQuery+selected+` ORDER BY planning_rows.date='',planning_rows.date,planning_rows.release_kind,`+titleSortExpr+` COLLATE NOCASE,planning_rows.media_id,COALESCE(planning_rows.episode_id,0),planning_rows.movie_version LIMIT ? OFFSET ?`, pageArgs...)
 	if e != nil {
 		return out, e
 	}
 	for rows.Next() {
 		var v PlanningEntry
 		var poster string
-		if e = rows.Scan(&v.Kind, &v.MediaID, &v.EpisodeID, &v.Title, &v.Year, &v.EpisodeTitle, &v.Season, &v.Episode, &v.Date, &v.ReleaseKind, &v.TheatricalDate, &v.DigitalDate, &v.PhysicalDate, &v.Monitored, &v.MonitoringReason, &v.Available, &v.Status, &v.DownloadID, &v.DownloadState, &v.Protocol, &poster, &v.MovieVersion, &v.Overview); e != nil {
+		if e = rows.Scan(&v.Kind, &v.MediaID, &v.EpisodeID, &v.Title, &v.Year, &v.EpisodeTitle, &v.Season, &v.Episode, &v.Date, &v.ReleaseKind, &v.TheatricalDate, &v.DigitalDate, &v.PhysicalDate, &v.Monitored, &v.MonitoringReason, &v.Available, &v.Status, &v.DownloadID, &v.DownloadState, &v.Protocol, &poster, &v.MovieVersion, &v.Overview, &v.RuntimeMinutes, &v.SeriesStatus, &v.MetadataUpdatedAt); e != nil {
 			rows.Close()
 			return out, e
 		}
@@ -249,11 +314,12 @@ func (s *Store) planning(ctx context.Context, f PlanningFilter, now time.Time, c
 	if e != nil {
 		return out, e
 	}
-	for i := range out.Items {
-		v := &out.Items[i]
-		if e = tx.QueryRowContext(ctx, `SELECT CASE WHEN ? IS NOT NULL THEN (SELECT runtime_minutes FROM episodes WHERE id=?) ELSE (SELECT runtime_minutes FROM media_items WHERE id=?) END,COALESCE((SELECT series_status FROM series_details WHERE media_id=?),''),MAX(COALESCE((SELECT last_success FROM metadata_refresh_state WHERE media_id=?),0),COALESCE((SELECT updated_at FROM media_enrichment WHERE media_id=?),0))`, v.EpisodeID, v.EpisodeID, v.MediaID, v.MediaID, v.MediaID, v.MediaID).Scan(&v.RuntimeMinutes, &v.SeriesStatus, &v.MetadataUpdatedAt); e != nil {
-			return out, e
-		}
+	if _, e = conn.ExecContext(ctx, `DROP TABLE temp.`+planningMaterializedTable); e != nil {
+		return out, e
 	}
-	return out, tx.Commit()
+	if _, e = conn.ExecContext(ctx, `COMMIT`); e != nil {
+		return out, e
+	}
+	inTx = false
+	return out, nil
 }

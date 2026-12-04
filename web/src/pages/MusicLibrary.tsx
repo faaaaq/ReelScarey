@@ -8,15 +8,12 @@ import { Fragment, useEffect, useState, type FormEvent } from "react";
 import { Button, TextField } from "@radix-ui/themes";
 import {
   Disc3,
-  FolderInput,
   LayoutGrid,
   ListMusic,
   ListChecks,
-  Play,
   Plus,
   RefreshCw,
   Search,
-  Server,
   Users,
 } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -319,33 +316,9 @@ export function MusicLibrary() {
       <PageToolbar label="Music actions">
         <ToolbarSection>
           <ToolbarButton
-            icon={Play}
-            label="Full player"
-            title="Open the MediaMonkey-inspired music player"
-            to="/music/player"
-          />
-          <ToolbarButton
             icon={Plus}
             label="Add artist"
             onClick={() => setOpen(true)}
-          />
-          <ToolbarButton
-            icon={FolderInput}
-            label="Library Import"
-            title="Scan an existing music folder and register files"
-            to="/music/import"
-          />
-          <ToolbarButton
-            icon={Search}
-            label="Discover"
-            title="Download from links, browse charts and monitor playlists"
-            to="/music/discover"
-          />
-          <ToolbarButton
-            icon={Server}
-            label="Server"
-            title="Optional Subsonic-compatible music access"
-            to="/music/server"
           />
           <ToolbarButton
             icon={RefreshCw}

@@ -10,11 +10,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/faaaaq/ReelScarey/internal/organization"
@@ -379,7 +381,10 @@ func (s *Service) ApplyEditsWith(ctx context.Context, fileIDs []int64, planHash 
 	if err := tx.Commit(); err != nil {
 		return EditJob{}, err
 	}
-	go s.runEditJob(ctx, jobID)
+	// Detach the durable job from the request that happened to start it. The
+	// job owns its own 30-minute budget in runEditJob; net/http cancels the
+	// request context as soon as the 202 response is written.
+	go s.runEditJob(context.WithoutCancel(ctx), jobID)
 	return s.EditJob(ctx, jobID)
 }
 
@@ -416,27 +421,74 @@ func editLeaseOwner() string {
 	return hex.EncodeToString(b[:])
 }
 
+// editJobTestHook is a test-only barrier invoked before each file's publish
+// window, after the job has claimed its lease and outside the shared file
+// lock. Production leaves it nil. The mutex keeps a failure path that abandons
+// a running job race-free with the test cleanup that resets it.
+var (
+	editJobTestHookMu sync.Mutex
+	editJobTestHook   func(jobID int64)
+)
+
+func editJobHook() func(jobID int64) {
+	editJobTestHookMu.Lock()
+	defer editJobTestHookMu.Unlock()
+	return editJobTestHook
+}
+
+func setEditJobTestHook(hook func(jobID int64)) {
+	editJobTestHookMu.Lock()
+	defer editJobTestHookMu.Unlock()
+	editJobTestHook = hook
+}
+
 func (s *Service) runEditJob(ctx context.Context, jobID int64) {
-	// The context stays derived from the caller (the apply request), so process
-	// shutdown and request cancellation stop this goroutine instead of letting
-	// it linger detached from the process lifecycle.
-	s.fileMu.Lock()
-	defer s.fileMu.Unlock()
+	// Lock order: editJobMu -> fileMu. No caller may hold fileMu when starting
+	// an edit job; the workflow worker's automatic title update calls this
+	// synchronously without either lock. Keep edit jobs serialized with each
+	// other for the whole run, while the shared file lock is only taken for the
+	// claim and each file's publish window so a long edit never blocks scans or
+	// imports for its full duration.
+	s.editJobMu.Lock()
+	defer s.editJobMu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 	defer cancel()
 	// Claim a 60s lease on the job row so a stale claimant can never finish a
 	// job a new worker has taken over, and a cancelled job is detectably free.
 	owner := editLeaseOwner()
 	now := time.Now().Unix()
-	claimed, err := s.store.db.ExecContext(ctx, `UPDATE music_edit_jobs SET lease_owner=?,lease_until=? WHERE id=? AND state='running' AND lease_until<?`, owner, now+60, jobID, now)
+	var claimed sql.Result
+	var err error
+	func() {
+		s.fileMu.Lock()
+		defer s.fileMu.Unlock()
+		claimed, err = s.store.db.ExecContext(ctx, `UPDATE music_edit_jobs SET lease_owner=?,lease_until=? WHERE id=? AND state='running' AND lease_until<?`, owner, now+60, jobID, now)
+	}()
 	if err != nil {
 		return
 	}
 	if n, _ := claimed.RowsAffected(); n != 1 {
 		return
 	}
+	// Clear the lease when this run ends. This defer is registered before the
+	// panic handler so the handler's fenced failure write runs first (defers run
+	// LIFO); a reclaimed job is therefore never cleared by a stale owner.
 	defer func() {
-		_, _ = s.store.db.ExecContext(context.Background(), `UPDATE music_edit_jobs SET lease_owner='',lease_until=0 WHERE id=? AND lease_owner=?`, jobID, owner)
+		clearCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		_, _ = s.store.db.ExecContext(clearCtx, `UPDATE music_edit_jobs SET lease_owner='',lease_until=0 WHERE id=? AND lease_owner=?`, jobID, owner)
+	}()
+	// Only the current leaseholder may turn a panic into a failed job. The
+	// write is fenced by the lease and running state, so a recovery that has
+	// already taken the row keeps its own state and error.
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Default().Error("music edit job panicked", "job_id", jobID, "panic", r)
+			recoverCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+			defer cancel()
+			_, _ = s.store.db.ExecContext(recoverCtx, `UPDATE music_edit_jobs SET state='failed',error=?,updated_at=unixepoch() WHERE id=? AND lease_owner=? AND state='running'`,
+				"The edit stopped unexpectedly. Review the source, output and retained files, then apply the plan again.", jobID, owner)
+		}
 	}()
 	var overrideMask string
 	if err := s.store.db.QueryRowContext(ctx, `SELECT override_fields FROM music_edit_jobs WHERE id=?`, jobID).Scan(&overrideMask); err != nil {
@@ -464,7 +516,12 @@ func (s *Service) runEditJob(ctx context.Context, jobID int64) {
 		return
 	}
 	renewLease := func() bool {
-		result, e := s.store.db.ExecContext(context.Background(), `UPDATE music_edit_jobs SET lease_until=? WHERE id=? AND lease_owner=?`, time.Now().Unix()+60, jobID, owner)
+		// Bound the renewal so a hung database cannot block the worker forever.
+		// Cancellation is deliberately not inherited: the lease is what lets a
+		// cancelled job still record its terminal state.
+		renewCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		defer cancel()
+		result, e := s.store.db.ExecContext(renewCtx, `UPDATE music_edit_jobs SET lease_until=? WHERE id=? AND lease_owner=?`, time.Now().Unix()+60, jobID, owner)
 		if e != nil {
 			return false
 		}
@@ -479,12 +536,24 @@ func (s *Service) runEditJob(ctx context.Context, jobID int64) {
 			s.finishEditJob(context.Background(), jobID, "failed", "The edit was cancelled. Review the source, output and retained files, then apply the plan again.")
 			return
 		}
-		// Hold the shared media read lock only around each file's work, not the
-		// whole job, so a long edit never blocks scans or imports for its full
-		// duration.
-		release := organization.ReadMedia()
-		err := s.applyEdit(ctx, jobID, it.id, it.musicFileID, it.source, it.dest, it.action, it.tags)
-		release()
+		// The job is between files here: it holds no shared file lock, so a
+		// scan or import may proceed. Tests use the hook as a deterministic
+		// barrier at exactly this point.
+		if hook := editJobHook(); hook != nil {
+			hook(jobID)
+		}
+		// Hold the shared media read lock and the file lock only around each
+		// file's work, not the whole job, so a long edit never blocks scans or
+		// imports for its full duration. A panic still releases both locks.
+		var applyErr error
+		func() {
+			release := organization.ReadMedia()
+			defer release()
+			s.fileMu.Lock()
+			defer s.fileMu.Unlock()
+			applyErr = s.applyEdit(ctx, jobID, it.id, it.musicFileID, it.source, it.dest, it.action, it.tags)
+		}()
+		err := applyErr
 		if err != nil {
 			_, _ = s.store.db.ExecContext(context.WithoutCancel(ctx), `UPDATE music_edit_files SET state='failed',error=?,updated_at=unixepoch() WHERE id=?`, err.Error(), it.id)
 			if overrideMask != libraryEditJobMask {

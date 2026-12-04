@@ -144,8 +144,6 @@ func (s *Service) testDownloadClient(ctx context.Context, kind string, c ClientC
 	}
 }
 func (s *Service) SaveDownloadClient(ctx context.Context, in DownloadClientUpdate) (DownloadClient, error) {
-	s.configMu.Lock()
-	defer s.configMu.Unlock()
 	var result DownloadClient
 	_, keyError := hex.DecodeString(in.ID)
 	if !textOK(strings.TrimSpace(in.Name), 60) || clientProtocol(in.Kind) == "" || (in.ID != "" && (len(in.ID) != 32 || keyError != nil || strings.ToLower(in.ID) != in.ID)) || (in.ID == "" && in.Revision != 0) {
@@ -173,21 +171,31 @@ func (s *Service) SaveDownloadClient(ctx context.Context, in DownloadClientUpdat
 			return result, e
 		}
 	}
+	// Read the prior revision and credentials under the lock, then release it
+	// for the remote connection test and folder detection. Holding configMu
+	// across a slow client call blocked queueing and claiming for every client;
+	// the revision is re-checked under the lock before saving so a concurrent
+	// change is refused instead of overwritten.
+	s.configMu.Lock()
 	var prior ClientConfig
 	if in.ID == "" {
 		if in.Enabled {
+			s.configMu.Unlock()
 			return result, problem("invalid_settings", "New clients start paused. Test and save, then enable explicitly.")
 		}
 		in.ID = ID()
 	} else {
 		prior, e = s.managedClientConfig(ctx, in.ID)
 		if e != nil {
+			s.configMu.Unlock()
 			return result, e
 		}
 		if prior.profileRevision != in.Revision || prior.kind != in.Kind {
+			s.configMu.Unlock()
 			return result, clientChanged()
 		}
 	}
+	s.configMu.Unlock()
 	c := ClientConfig{URL: u.String(), Username: strings.TrimSpace(in.Username), DownloadPath: remote, Password: prior.Password, APIKey: prior.APIKey, LocalFolder: in.LocalFolder}
 	if in.Password != nil {
 		c.Password = *in.Password
@@ -207,6 +215,7 @@ func (s *Service) SaveDownloadClient(ctx context.Context, in DownloadClientUpdat
 			return result, problem("invalid_settings", "Enter a username and password; re-enter the password when changing the address or username.")
 		}
 	}
+	// ---- No lock: contact the remote client ----
 	if e = s.testDownloadClient(ctx, in.Kind, c); e != nil {
 		return result, e
 	}
@@ -223,6 +232,18 @@ func (s *Service) SaveDownloadClient(ctx context.Context, in DownloadClientUpdat
 	sealed, e := s.secrets.Seal("config:"+clientSecretName(in.ID), plain)
 	if e != nil {
 		return result, e
+	}
+	// ---- Lock: re-check the revision and persist ----
+	s.configMu.Lock()
+	defer s.configMu.Unlock()
+	if in.Revision != 0 {
+		current, e := s.managedClientConfig(ctx, in.ID)
+		if e != nil {
+			return result, e
+		}
+		if current.profileRevision != in.Revision || current.kind != in.Kind {
+			return result, clientChanged()
+		}
 	}
 	tx, e := s.db.BeginTx(ctx, nil)
 	if e != nil {

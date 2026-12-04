@@ -229,7 +229,7 @@ Mount your library at `/media` and your download client's completed folder at
 | `REELSCAREY_APPDATA_DIR` | unset | Container path of one parent bind mount that holds the private folders on the host; startup owns it and everything between it and the private folders, so Docker's root-created bind directories do not stay root-owned (see docs/INSTALL.md) |
 | `TZ` | `UTC` | Timezone for calendar dates and scheduled times |
 | `REELSCAREY_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error` |
-| `REELSCAREY_TMDB_TOKEN` | empty | TMDb Read Access Token seeded at startup; normally saved in Settings instead |
+| `REELSCAREY_TMDB_TOKEN` | empty | TMDb Read Access Token seeded at startup. A value set here is visible to anyone who can run `docker inspect` on the container, so prefer saving the token in Settings |
 | `REELSCAREY_BROWSE_ROOTS` | empty | JSON object of up to eight named absolute folders shown read-only in Storage |
 | `REELSCAREY_KEEP_NET_ADMIN` | `0` | Keep `NET_ADMIN` after startup for the optional VPN kill switch (see [Download clients](docs/DOWNLOAD_CLIENTS.md) for VPN setup) |
 | `REELSCAREY_FPCALC_PATH` | `fpcalc` from `PATH` | Chromaprint audio-fingerprint executable |
@@ -245,7 +245,7 @@ completed files", read for import - not a ReelScarey download destination.
 
 | Variable | Default | Folder |
 | --- | --- | --- |
-| `REELSCAREY_CONFIG_DIR` | `/config` | Database and encryption key |
+| `REELSCAREY_CONFIG_DIR` | `./data/config` natively; `/config` in the container | Database and encryption key |
 | `REELSCAREY_MEDIA_DIR` | `/media` | Library |
 | `REELSCAREY_DOWNLOADS_DIR` | `/downloads` | Download client's completed folder (where a client finishes files, never where ReelScarey stores anything of its own) |
 | `REELSCAREY_BACKUPS_DIR` | `/backups` | Managed snapshots |
@@ -282,8 +282,10 @@ After building into `bin`, run `node scripts/smoke.mjs` for a real process
 startup/restart and API/frontend smoke test. It creates and removes its own
 temporary config directory and does not use your library.
 
-The nightly Linux acceptance job also runs the Go race detector and a container
-restart/persistence smoke test; pushes run the plain Go suite. `reelscarey healthcheck` checks database readiness with a timeout.
+Push and pull-request CI runs a bounded Go race suite over the concurrency-heavy
+packages; the full `go test -race ./...` suite and live client/container
+acceptance are manual, pre-release checks. `reelscarey healthcheck` checks
+database readiness with a timeout.
 `GET /healthz` reports process liveness; `GET /readyz` checks SQLite.
 
 ## Backup and restore

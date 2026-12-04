@@ -10,7 +10,6 @@ import (
 	"log/slog"
 	"reflect"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/faaaaq/ReelScarey/internal/quality"
@@ -37,16 +36,6 @@ type searchTarget struct {
 	LibraryKey string
 }
 
-// futureTargetSQL selects the same eligible targets with the TV air-date
-// window inverted: only ordinary episodes whose valid air date is strictly
-// after today's server-local date. The movie branch has no date predicate,
-// so futureTargetSQL also yields movies; the futureIndex builder below keeps
-// episode targets only, because a movie can never be deferred on its date.
-// It lets automation answer "this release matches a monitored episode that
-// has not aired yet" instead of collapsing an early release into a generic
-// title mismatch.
-var futureTargetSQL = strings.Replace(targetSQL, `e.air_date<=?`, `e.air_date>?`, 1)
-
 // Monitored titles with no active reservation qualify. Movies are searched
 // regardless of their saved release date so a release that lands earlier than
 // scheduled is not skipped; TV episodes still require a valid aired date.
@@ -69,9 +58,18 @@ const targetSQL = `SELECT key,media_id,episode_id,title,year,season,episode,prob
 )`
 
 func scanTarget(row interface{ Scan(...any) error }) (searchTarget, error) {
+	return scanTargetExtra(row)
+}
+
+// scanTargetExtra scans the standard target columns and, when a query appends
+// extra columns (the RSS pass appends its deferred flag and partition rank),
+// the caller's trailing destinations.
+func scanTargetExtra(row interface{ Scan(...any) error }, extra ...any) (searchTarget, error) {
 	var t searchTarget
 	var category, aliases string
-	e := row.Scan(&t.Key, &t.MediaID, &t.EpisodeID, &t.Title, &t.Year, &t.Season, &t.Episode, &t.Probe, &t.ProfileID, &t.AssignmentRevision, &category, &t.AnimeMode, &aliases, &t.AbsoluteNumber, &t.AnimeRevision, &t.AnimeSearchTitle, &t.CategoryRevision, &t.NumberingRevision, &t.SeriesCodec, &t.SeriesGroup, &t.SeriesRulesRevision, &t.MovieVersion, &t.VersionRevision, &t.LibraryKey)
+	dest := []any{&t.Key, &t.MediaID, &t.EpisodeID, &t.Title, &t.Year, &t.Season, &t.Episode, &t.Probe, &t.ProfileID, &t.AssignmentRevision, &category, &t.AnimeMode, &aliases, &t.AbsoluteNumber, &t.AnimeRevision, &t.AnimeSearchTitle, &t.CategoryRevision, &t.NumberingRevision, &t.SeriesCodec, &t.SeriesGroup, &t.SeriesRulesRevision, &t.MovieVersion, &t.VersionRevision, &t.LibraryKey}
+	dest = append(dest, extra...)
+	e := row.Scan(dest...)
 	t.TV = t.EpisodeID != nil
 	// An Anime show with automatic Anime searching off is still a monitored
 	// show: an explicit bulk search treats it as a standard SxxExx title
@@ -102,7 +100,12 @@ func (s *Service) scanTarget(ctx context.Context, row interface{ Scan(...any) er
 
 // scanTargetWith attaches already-loaded rules, for callers reading many rows.
 func (s *Service) scanTargetWith(row interface{ Scan(...any) error }, rules map[string][]string) (searchTarget, error) {
-	t, err := scanTarget(row)
+	return s.scanTargetWithExtra(row, rules)
+}
+
+// scanTargetWithExtra is scanTargetWith for queries that append extra columns.
+func (s *Service) scanTargetWithExtra(row interface{ Scan(...any) error }, rules map[string][]string, extra ...any) (searchTarget, error) {
+	t, err := scanTargetExtra(row, extra...)
 	if err != nil {
 		return t, err
 	}
@@ -323,6 +326,45 @@ func (s *Service) guard(c claim, t searchTarget, p quality.Profile) transfer.Que
 		return nil
 	}
 }
+
+// failPanickedSearch leaves a search run whose heartbeat panicked in the same
+// terminal state the normal failure path would: the retry count and bounded
+// backoff are recorded, both the run and the schedule are flagged, and the
+// schedule lease is released so the run is claimable again. Without this a
+// later normal completion could overwrite the flag while the run stayed leased.
+func (s *Service) failPanickedSearch(c claim) {
+	finish, stop := context.WithTimeout(context.Background(), 3*time.Second)
+	defer stop()
+	state, message := "retrying", "The search heartbeat stopped unexpectedly; the search will retry with backoff."
+	attempts := 0
+	var old int
+	if e := s.db.QueryRowContext(finish, `SELECT attempts FROM search_schedule WHERE id=1 AND lease_owner=? AND revision=?`, c.ID, c.Revision).Scan(&old); e != nil {
+		return
+	}
+	attempts = old + 1
+	next := s.now().Unix() + int64(60)*(1<<min(attempts-1, 6))
+	if attempts >= 5 {
+		state = "failed"
+		message = "Search retries exhausted after a heartbeat failure. Check integrations or request a new search."
+		attempts = 0
+		next = s.now().Unix() + int64(c.Interval)*60
+	}
+	tx, e := s.db.BeginTx(finish, nil)
+	if e != nil {
+		return
+	}
+	defer tx.Rollback()
+	if _, e = tx.ExecContext(finish, `UPDATE automation_runs SET finished_at=?,state=?,message=? WHERE id=? AND state='running'`, s.now().Unix(), state, message, c.ID); e != nil {
+		return
+	}
+	// A newer request keeps its intent; this row is only released when this
+	// worker still owns the claim.
+	if _, e = tx.ExecContext(finish, `UPDATE search_schedule SET next_run=?,attempts=?,state=?,message=?,lease_owner='',lease_until=0 WHERE id=1 AND lease_owner=? AND revision=?`, next, attempts, state, message, c.ID, c.Revision); e != nil {
+		return
+	}
+	_ = tx.Commit()
+}
+
 func (s *Service) Run(ctx context.Context, logger *slog.Logger) {
 	for ctx.Err() == nil {
 		_, e := s.ProcessNext(ctx)
@@ -350,25 +392,17 @@ func (s *Service) ProcessNext(ctx context.Context) (bool, error) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		ticker := time.NewTicker(15 * time.Second)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-work.Done():
-				return
-			case <-ticker.C:
-				r, e := s.db.ExecContext(work, `UPDATE search_schedule SET lease_until=? WHERE id=1 AND lease_owner=? AND revision=? AND lease_until>=?`, s.now().Unix()+60, c.ID, c.Revision, s.now().Unix())
-				if e != nil {
-					cancel()
-					return
-				}
-				n, _ := r.RowsAffected()
-				if n != 1 {
-					cancel()
-					return
-				}
+		jobHeartbeat(work, cancel, 15*time.Second, func() { s.failPanickedSearch(c) }, func(ctx context.Context) error {
+			r, e := s.db.ExecContext(ctx, `UPDATE search_schedule SET lease_until=? WHERE id=1 AND lease_owner=? AND revision=? AND lease_until>=?`, s.now().Unix()+60, c.ID, c.Revision, s.now().Unix())
+			if e != nil {
+				return e
 			}
-		}
+			n, _ := r.RowsAffected()
+			if n != 1 {
+				return ErrLease
+			}
+			return nil
+		})
 	}()
 	state, message := "completed", "Search complete. No matching monitored items need attention."
 	state, message, e = s.process(work, c)

@@ -146,23 +146,17 @@ func (s *Service) ProcessRSSDeferrals(ctx context.Context) (bool, error) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		ticker := time.NewTicker(15 * time.Second)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-work.Done():
-				return
-			case <-ticker.C:
-				if e := s.heartbeatRSSDeferrals(work, owner); e != nil {
-					cancel()
-					return
-				}
-			}
-		}
+		jobHeartbeat(work, cancel, 15*time.Second, func() {
+			finish, stop := context.WithTimeout(context.Background(), 3*time.Second)
+			defer stop()
+			_, _ = s.db.ExecContext(finish, `UPDATE rss_deferrals SET lease_owner='',lease_until=0,next_run=?,message=? WHERE lease_owner=?`, s.now().Unix()+60, "The feed-deferral heartbeat stopped unexpectedly; the deferral was returned for retry.", owner)
+		}, func(ctx context.Context) error {
+			return s.heartbeatRSSDeferrals(ctx, owner)
+		})
 	}()
 	// One saved-library index serves the whole batch; the guard revalidates
 	// every decision inside the reservation transaction regardless.
-	idx, e := s.rssTargets(work)
+	idx, _, e := s.rssTargets(work)
 	if e != nil {
 		cancel()
 		<-done

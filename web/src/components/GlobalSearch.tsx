@@ -52,22 +52,30 @@ function useLibraryMatches(query: string) {
       setFailed(false);
       return;
     }
-    let cancelled = false;
+    const controller = new AbortController();
     let failures = 0;
     setBusy(true);
     setFailed(false);
     const timer = window.setTimeout(() => {
+      // Keep the shared 30 s bound: an abort-only signal would let a hung
+      // request spin forever.
+      const signal =
+        typeof AbortSignal.any === "function" &&
+        typeof AbortSignal.timeout === "function"
+          ? AbortSignal.any([controller.signal, AbortSignal.timeout(30000)])
+          : controller.signal;
       Promise.all(
         (["movie", "series", "anime"] as const).map((kind) =>
           api<LibraryPage>(
             `/library?kind=${kind}&page=1&query=${encodeURIComponent(value)}`,
+            { signal },
           ).catch(() => {
-            failures += 1;
+            if (!controller.signal.aborted) failures += 1;
             return null;
           }),
         ),
       ).then((results) => {
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         const seen = new Set<number>();
         const found: Option[] = [];
         for (const page of results)
@@ -96,10 +104,10 @@ function useLibraryMatches(query: string) {
         setFailed(failures > 0);
         setBusy(false);
       });
-    }, 200);
+    }, 300);
     return () => {
-      cancelled = true;
       window.clearTimeout(timer);
+      controller.abort();
     };
   }, [query, attempt]);
   return { items, busy, failed, retry: () => setAttempt((n) => n + 1) };
@@ -120,9 +128,9 @@ export function GlobalSearch() {
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
-      const target = event.target as HTMLElement | null;
+      const target = event.target;
       const typing =
-        target &&
+        target instanceof HTMLElement &&
         (target.tagName === "INPUT" ||
           target.tagName === "TEXTAREA" ||
           target.tagName === "SELECT" ||
@@ -200,7 +208,8 @@ export function GlobalSearch() {
     <div
       className="rs-header-search"
       onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node))
+        const next = event.relatedTarget;
+        if (!(next instanceof Node) || !event.currentTarget.contains(next))
           setOpen(false);
       }}
     >

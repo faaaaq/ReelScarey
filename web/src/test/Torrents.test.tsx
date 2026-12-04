@@ -333,7 +333,7 @@ describe("Torrents", () => {
     expect(screen.getByRole("button", { name: "Delete" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Pause" })).toBeDisabled();
     expect(screen.getByLabelText("Transfer rates")).toHaveTextContent(
-      "2.0 KiB/s",
+      "2 KiB/s",
     );
     expect(screen.getByLabelText("Transfer rates")).toHaveTextContent(
       "Connected",
@@ -583,7 +583,7 @@ describe("Torrents", () => {
     );
     expect(screen.getByText("Transfer")).toBeVisible();
     expect(screen.getByText("Information")).toBeVisible();
-    expect(screen.getByText("8 × 16.0 KiB (have 2)")).toBeVisible();
+    expect(screen.getByText("8 × 16 KiB (have 2)")).toBeVisible();
     expect(screen.getByRole("img", { name: /Pieces: 2 of 8/ })).toBeVisible();
 
     await user.click(screen.getByRole("tab", { name: /^Trackers/ }));

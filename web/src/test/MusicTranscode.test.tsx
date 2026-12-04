@@ -1363,3 +1363,76 @@ describe("player streaming quality", () => {
     expect(reads).toBeGreaterThan(1);
   });
 });
+
+describe("artist alias deletion", () => {
+  const aliases = {
+    items: [{ id: 9, alias: "Bjork", canonical: "Björk", source: "owner" }],
+  };
+
+  it("asks for confirmation before deleting a saved alias", async () => {
+    const fetch = mockFetch((path, options) => {
+      if (path === "/api/v1/library/music/preferences" && !options?.method) {
+        return Response.json(preferences);
+      }
+      if (path === "/api/v1/library/music/profiles") {
+        return Response.json(profiles);
+      }
+      if (path === "/api/v1/library/music/cache") {
+        return Response.json({
+          entries: 0,
+          size_bytes: 0,
+          limit_bytes: 0,
+          hits: 0,
+          misses: 0,
+          direct_streams: 0,
+          live_streams: 0,
+          offset_streams: 0,
+          active_transcodes: 0,
+          active_cache_fills: 0,
+          cache_fill_failures: 0,
+        });
+      }
+      if (path === "/api/v1/library/music/aliases" && !options?.method) {
+        return Response.json(aliases);
+      }
+      if (
+        path === "/api/v1/library/music/aliases/9" &&
+        options?.method === "DELETE"
+      ) {
+        return Response.json({});
+      }
+      return undefined;
+    });
+
+    render(
+      <Theme>
+        <MemoryRouter initialEntries={["/music/settings"]}>
+          <MusicSettings />
+        </MemoryRouter>
+      </Theme>,
+    );
+
+    const remove = await screen.findByRole("button", { name: "Remove" });
+    await userEvent.click(remove);
+    await screen.findByText(/Remove the alias/);
+    // Opening the dialog alone must not delete anything.
+    expect(
+      fetch.mock.calls.filter(
+        ([url, options]) =>
+          String(url).includes("/library/music/aliases/9") &&
+          options?.method === "DELETE",
+      ),
+    ).toHaveLength(0);
+
+    await userEvent.click(screen.getByRole("button", { name: "Remove alias" }));
+    await waitFor(() =>
+      expect(
+        fetch.mock.calls.filter(
+          ([url, options]) =>
+            String(url).includes("/library/music/aliases/9") &&
+            options?.method === "DELETE",
+        ),
+      ).toHaveLength(1),
+    );
+  });
+});

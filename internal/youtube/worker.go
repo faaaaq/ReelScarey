@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -34,10 +35,38 @@ type Worker struct {
 	Config      config.Config
 }
 
+// ErrJobPanicked reports that an acquisition handler stopped unexpectedly.
+// The job is marked failed with a bounded message so the owner can review the
+// retained staging files and retry.
+var ErrJobPanicked = errors.New("The acquisition stopped unexpectedly. Review the staged files and try again.")
+
+// Job panic messages are bounded and never include the panic value or a stack.
+const jobPanicMessage = "The acquisition stopped unexpectedly. Review the staged files and try again."
+
+func (w *Worker) failPanickedJob(ctx context.Context, jobID, owner string) {
+	if w == nil || w.Store == nil || jobID == "" || owner == "" {
+		return
+	}
+	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	_, _ = w.Store.db.ExecContext(finish, `UPDATE youtube_jobs SET state='failed',message=?,lease_owner='',lease_until=0,updated_at=unixepoch() WHERE id=? AND state='downloading' AND lease_owner=?`, jobPanicMessage, jobID, owner)
+}
+
 // ProcessOne claims one durable job. Every attempt gets a new private directory;
 // uncertain partial output from an earlier attempt is retained, never deleted or
 // reinterpreted as a completed video. A verified file waits for import review.
-func (w *Worker) ProcessOne(ctx context.Context) (bool, error) {
+func (w *Worker) ProcessOne(ctx context.Context) (processed bool, err error) {
+	var claimedID, claimedOwner string
+	// A panic in a downloader, prober or handler must never take the process
+	// down or leave the job leased as downloading: it is logged and converted
+	// into a bounded failed job.
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Default().Error("youtube acquisition panicked", "job_id", claimedID, "panic", r)
+			w.failPanickedJob(ctx, claimedID, claimedOwner)
+			processed, err = claimedID != "", ErrJobPanicked
+		}
+	}()
 	if w == nil || w.Store == nil || w.Downloader == nil || w.Prober == nil || w.StagingRoot == "" {
 		return false, ErrInput
 	}
@@ -79,11 +108,21 @@ func (w *Worker) ProcessOne(ctx context.Context) (bool, error) {
 	if e = tx.Commit(); e != nil {
 		return false, e
 	}
+	claimedID, claimedOwner = jobID, owner
 	work, cancel := context.WithCancel(ctx)
 	defer cancel()
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
+		// A heartbeat panic must not take the process down or leave the job
+		// leased; cancel the work and record a bounded failure.
+		defer func() {
+			if r := recover(); r != nil {
+				slog.Default().Error("youtube lease heartbeat panicked", "job_id", jobID, "panic", r)
+				cancel()
+				w.failPanickedJob(ctx, jobID, owner)
+			}
+		}()
 		ticker := time.NewTicker(15 * time.Second)
 		defer ticker.Stop()
 		for {
@@ -109,7 +148,11 @@ func (w *Worker) ProcessOne(ctx context.Context) (bool, error) {
 		if ctx.Err() != nil {
 			return true, ctx.Err()
 		}
-		_, dbErr := db.ExecContext(context.Background(), `UPDATE youtube_jobs SET state='failed',message='Acquisition failed. The isolated files were retained for review.',lease_owner='',lease_until=0,updated_at=unixepoch() WHERE id=? AND state='downloading' AND lease_owner=?`, jobID, owner)
+		// Detached from cancellation, but bounded so a wedged database cannot
+		// hold the job goroutine forever.
+		finish, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer stop()
+		_, dbErr := db.ExecContext(finish, `UPDATE youtube_jobs SET state='failed',message='Acquisition failed. The isolated files were retained for review.',lease_owner='',lease_until=0,updated_at=unixepoch() WHERE id=? AND state='downloading' AND lease_owner=?`, jobID, owner)
 		if dbErr != nil {
 			return true, dbErr
 		}
@@ -343,7 +386,9 @@ func (w *Worker) ProcessOne(ctx context.Context) (bool, error) {
 				reviewErr = w.Store.ApproveImport(work, w.Config, review)
 			}
 			if reviewErr != nil {
-				_, _ = db.ExecContext(context.Background(), `UPDATE youtube_jobs SET message='Verified. Automatic import needs review before it can continue.' WHERE id=? AND state='awaiting_review'`, jobID)
+				finish, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+				_, _ = db.ExecContext(finish, `UPDATE youtube_jobs SET message='Verified. Automatic import needs review before it can continue.' WHERE id=? AND state='awaiting_review'`, jobID)
+				stop()
 			}
 		}
 	}

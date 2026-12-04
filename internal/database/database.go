@@ -23,19 +23,27 @@ import (
 var migrationFiles embed.FS
 
 func Open(ctx context.Context, dir string) (*sql.DB, error) {
+	db, _, err := openWrite(ctx, dir)
+	return db, err
+}
+
+// openWrite creates the primary read-write pool. It also returns the file URI
+// so a companion read-only pool can target the same database without
+// re-deriving (or racing) the resolved path.
+func openWrite(ctx context.Context, dir string) (*sql.DB, string, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
-		return nil, fmt.Errorf("create config directory: %w", err)
+		return nil, "", fmt.Errorf("create config directory: %w", err)
 	}
 	filename, err := filepath.Abs(filepath.Join(dir, "reelscarey.db"))
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	f, err := os.OpenFile(filename, os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
-		return nil, fmt.Errorf("open database file: %w", err)
+		return nil, "", fmt.Errorf("open database file: %w", err)
 	}
 	if err := f.Close(); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	// A drive letter must be in the URI path, not interpreted as an authority.
 	uriPath := filepath.ToSlash(filename)
@@ -56,7 +64,7 @@ func Open(ctx context.Context, dir string) (*sql.DB, error) {
 	u.RawQuery = query.Encode()
 	db, err := sql.Open("sqlite", u.String())
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	// Four connections (measured in pool_soak_test.go, RS-0006): under
 	// concurrent readers plus a long lease transaction the audited pool of 2
@@ -69,13 +77,13 @@ func Open(ctx context.Context, dir string) (*sql.DB, error) {
 	db.SetMaxIdleConns(4)
 	if err := db.PingContext(ctx); err != nil {
 		db.Close()
-		return nil, fmt.Errorf("connect to database: %w", err)
+		return nil, "", fmt.Errorf("connect to database: %w", err)
 	}
 	if err := Migrate(ctx, db); err != nil {
 		db.Close()
-		return nil, err
+		return nil, "", err
 	}
-	return db, nil
+	return db, u.String(), nil
 }
 
 func Migrate(ctx context.Context, db *sql.DB) error { return migrate(ctx, db, migrationFiles) }

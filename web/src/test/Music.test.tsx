@@ -342,9 +342,6 @@ describe("music", () => {
     expect(await screen.findByRole("heading", { name: "Music" })).toBeVisible();
     expect(screen.getByText("No artists yet")).toBeVisible();
     expect(
-      screen.getByRole("link", { name: "Library Import" }),
-    ).toHaveAttribute("href", "/music/import");
-    expect(
       screen.getByRole("link", { name: "Import existing music" }),
     ).toHaveAttribute("href", "/music/import");
     await userEvent.click(
@@ -617,7 +614,7 @@ describe("music", () => {
     expect(screen.getByRole("button", { name: "Play Airbag" })).toBeVisible();
     expect(screen.getByRole("columnheader", { name: "Bitrate" })).toBeVisible();
     expect(screen.getByText("320 kbps")).toBeVisible();
-    expect(screen.getByText("7.0 MiB")).toBeVisible();
+    expect(screen.getByText("7 MiB")).toBeVisible();
     expect(screen.getByText("FLAC")).toBeVisible();
     expect(screen.queryByText("01 Airbag.flac")).toBeNull();
     await userEvent.click(

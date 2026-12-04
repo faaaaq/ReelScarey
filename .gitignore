@@ -23,5 +23,8 @@ setup-token
 /opencode.jsonc
 web/tsconfig.tsbuildinfo
 
-# Python bytecode from the bundled provider tooling
+# Python bytecode and tool caches from the bundled provider tooling
 __pycache__/
+.ruff_cache/
+.pytest_cache/
+.mypy_cache/

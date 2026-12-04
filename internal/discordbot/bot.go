@@ -56,6 +56,12 @@ type Service struct {
 	// the requeue loop; restarts reset it, which costs at most one more
 	// bounded batch of retries per notice (no schema change required).
 	noticeAttempts map[int64]int
+	// limiter throttles unauthenticated interaction requests per source
+	// address before any configuration read or signature verification. New
+	// installs it; the lazy guard in allowInteraction only covers a
+	// zero-value Service.
+	limiter     *interactionLimiter
+	limiterOnce sync.Once
 }
 
 func New(db *sql.DB, secrets *securestore.Store, meta *metadata.Service, transferService *transfer.Service) *Service {
@@ -63,7 +69,7 @@ func New(db *sql.DB, secrets *securestore.Store, meta *metadata.Service, transfe
 	if transferService != nil {
 		transferAdapter = transferService
 	}
-	return &Service{db: db, secrets: secrets, metadata: meta, transfer: transferAdapter, library: library.New(db), requests: requests.New(db), client: &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("redirects disabled") }}, noticeAttempts: map[int64]int{}}
+	return &Service{db: db, secrets: secrets, metadata: meta, transfer: transferAdapter, library: library.New(db), requests: requests.New(db), client: &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("redirects disabled") }}, noticeAttempts: map[int64]int{}, limiter: newInteractionLimiter()}
 }
 func (s *Service) Config(ctx context.Context) (Config, error) {
 	var c Config

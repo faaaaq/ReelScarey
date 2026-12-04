@@ -2,7 +2,7 @@ package httpapi
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -37,6 +37,39 @@ type arrApplyItem struct {
 	Monitored bool   `json:"monitored"`
 }
 
+// arrMatchError is a review-safe explanation for a title without an
+// unambiguous provider match. It is shown in the preview list as written.
+type arrMatchError string
+
+func (e arrMatchError) Error() string { return string(e) }
+
+// arrPreviewMessage maps a preview resolution failure to a bounded message.
+// Provider errors already carry user-facing text; anything else is logged and
+// replaced so the review never exposes transport, SQL or filesystem detail.
+func (s *Server) arrPreviewMessage(operation, title string, err error) string {
+	var match arrMatchError
+	if errors.As(err, &match) {
+		return match.Error()
+	}
+	var provider *metadata.Error
+	if errors.As(err, &provider) && strings.TrimSpace(provider.Message) != "" {
+		return provider.Message
+	}
+	if s.logger != nil {
+		s.logger.Error("arr preview item failed", "operation", operation, "title", title, "error", err)
+	}
+	return "This title could not be matched automatically. Add it manually."
+}
+
+// arrItemError logs the internal detail for an apply failure and returns the
+// fixed message the review page may show.
+func (s *Server) arrItemError(operation, title, message string, err error) map[string]string {
+	if s.logger != nil {
+		s.logger.Error("arr import item failed", "operation", operation, "title", title, "error", err)
+	}
+	return map[string]string{"title": title, "message": message}
+}
+
 // arrBackupPreview reads only the title list from a Radarr or Sonarr backup.
 // Indexers, clients, paths, quality profiles and credentials are never read.
 func (s *Server) arrBackupPreview(w http.ResponseWriter, r *http.Request) {
@@ -59,7 +92,10 @@ func (s *Server) arrBackupPreview(w http.ResponseWriter, r *http.Request) {
 	}
 	backup, err := arrimport.ParseAny(r.Context(), name)
 	if err != nil {
-		fail(w, 400, "invalid_backup", err.Error())
+		if s.logger != nil {
+			s.logger.Warn("arr backup parse failed", "error", err)
+		}
+		fail(w, 400, "invalid_backup", "The file is not a supported Radarr or Sonarr backup or calendar export.")
 		return
 	}
 	items := make([]arrPreviewItem, 0, len(backup.Items))
@@ -70,7 +106,7 @@ func (s *Server) arrBackupPreview(w http.ResponseWriter, r *http.Request) {
 			if item.TVDBID > 0 {
 				resolved, err := s.metadata.FindTVDB(r.Context(), strconv.FormatInt(item.TVDBID, 10))
 				if err != nil {
-					preview.Error = err.Error()
+					preview.Error = s.arrPreviewMessage("arr_preview_tvdb", preview.Title, err)
 				} else {
 					preview.TMDbID = resolved.TMDbID
 					if strings.TrimSpace(preview.Title) == "" {
@@ -80,7 +116,7 @@ func (s *Server) arrBackupPreview(w http.ResponseWriter, r *http.Request) {
 			} else if preview.TMDbID == 0 {
 				tmdb, title, err := s.resolveCalendarSeries(r.Context(), item)
 				if err != nil {
-					preview.Error = err.Error()
+					preview.Error = s.arrPreviewMessage("arr_preview_series", preview.Title, err)
 				} else {
 					preview.TMDbID, preview.Title = tmdb, title
 				}
@@ -88,7 +124,7 @@ func (s *Server) arrBackupPreview(w http.ResponseWriter, r *http.Request) {
 		} else if preview.TMDbID == 0 {
 			tmdb, title, err := s.resolveCalendarMovie(r.Context(), item)
 			if err != nil {
-				preview.Error = err.Error()
+				preview.Error = s.arrPreviewMessage("arr_preview_movie", preview.Title, err)
 			} else {
 				preview.TMDbID, preview.Title = tmdb, title
 			}
@@ -135,9 +171,9 @@ func (s *Server) resolveCalendarMovie(ctx context.Context, item arrimport.Candid
 		return matches[0].TMDbID, matches[0].Title, nil
 	}
 	if len(matches) > 1 {
-		return 0, "", fmt.Errorf("multiple TMDb movies match this title; add it manually")
+		return 0, "", arrMatchError("multiple TMDb movies match this title; add it manually")
 	}
-	return 0, "", fmt.Errorf("no exact TMDb movie match; add it manually")
+	return 0, "", arrMatchError("no exact TMDb movie match; add it manually")
 }
 
 func (s *Server) resolveCalendarSeries(ctx context.Context, item arrimport.Candidate) (int64, string, error) {
@@ -155,9 +191,9 @@ func (s *Server) resolveCalendarSeries(ctx context.Context, item arrimport.Candi
 		return matches[0].TMDbID, matches[0].Title, nil
 	}
 	if len(matches) > 1 {
-		return 0, "", fmt.Errorf("multiple TMDb shows match this title; add it manually")
+		return 0, "", arrMatchError("multiple TMDb shows match this title; add it manually")
 	}
-	return 0, "", fmt.Errorf("no exact TMDb show match; add it manually")
+	return 0, "", arrMatchError("no exact TMDb show match; add it manually")
 }
 
 // arrBackupApply adds the selected reviewed titles. It never imports paths,
@@ -186,7 +222,7 @@ func (s *Server) arrBackupApply(w http.ResponseWriter, r *http.Request) {
 		if kind == "series" && tmdb < 1 && item.TVDBID > 0 {
 			resolved, err := s.metadata.FindTVDB(r.Context(), strconv.FormatInt(item.TVDBID, 10))
 			if err != nil {
-				errorsOut = append(errorsOut, map[string]string{"title": "TVDB " + strconv.FormatInt(item.TVDBID, 10), "message": err.Error()})
+				errorsOut = append(errorsOut, s.arrItemError("arr_apply_tvdb", "TVDB "+strconv.FormatInt(item.TVDBID, 10), "This show's TVDB ID could not be resolved. Add it manually.", err))
 				continue
 			}
 			tmdb = resolved.TMDbID
@@ -203,11 +239,11 @@ func (s *Server) arrBackupApply(w http.ResponseWriter, r *http.Request) {
 			}
 			movie, err := s.metadata.Movie(r.Context(), tmdb)
 			if err != nil {
-				errorsOut = append(errorsOut, map[string]string{"title": titleFor(tmdb, title), "message": err.Error()})
+				errorsOut = append(errorsOut, s.arrItemError("arr_apply_movie", titleFor(tmdb, title), "This movie could not be matched to TMDb. Add it manually.", err))
 				continue
 			}
 			if _, created, err := s.library.AddMovie(r.Context(), movie, item.Monitored, ""); err != nil {
-				errorsOut = append(errorsOut, map[string]string{"title": movie.Title, "message": err.Error()})
+				errorsOut = append(errorsOut, s.arrItemError("arr_apply_add_movie", movie.Title, "This movie could not be added to the library. Try again.", err))
 			} else if created {
 				added++
 			} else {
@@ -221,12 +257,12 @@ func (s *Server) arrBackupApply(w http.ResponseWriter, r *http.Request) {
 		}
 		show, err := s.metadata.Series(r.Context(), tmdb)
 		if err != nil {
-			errorsOut = append(errorsOut, map[string]string{"title": titleFor(tmdb, title), "message": err.Error()})
+			errorsOut = append(errorsOut, s.arrItemError("arr_apply_series", titleFor(tmdb, title), "This show could not be matched to TMDb. Add it manually.", err))
 			continue
 		}
 		item2, created, err := s.library.AddSeries(r.Context(), show, item.Monitored, "")
 		if err != nil {
-			errorsOut = append(errorsOut, map[string]string{"title": show.Title, "message": err.Error()})
+			errorsOut = append(errorsOut, s.arrItemError("arr_apply_add_series", show.Title, "This show could not be added to the library. Try again.", err))
 			continue
 		}
 		if created {
@@ -236,10 +272,7 @@ func (s *Server) arrBackupApply(w http.ResponseWriter, r *http.Request) {
 				// monitoring matches the new-title default and avoids pulling
 				// the entire back catalog without an explicit decision.
 				if err := s.library.SetSeriesMonitorMode(context.WithoutCancel(r.Context()), item2.ID, "future"); err != nil {
-					errorsOut = append(errorsOut, map[string]string{
-						"title":   show.Title,
-						"message": "The show was added, but future-only monitoring could not be applied: " + err.Error(),
-					})
+					errorsOut = append(errorsOut, s.arrItemError("arr_apply_monitor_series", show.Title, "The show was added, but future-only monitoring could not be applied. Review its monitoring settings.", err))
 				}
 			}
 		} else {

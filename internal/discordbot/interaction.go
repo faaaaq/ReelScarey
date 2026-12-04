@@ -54,6 +54,12 @@ func (s *Service) ServeInteraction(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", 405)
 		return
 	}
+	// Throttle unauthenticated traffic before the configuration read, the
+	// body read and Ed25519 verification, so a flood cannot drive any of them.
+	if allowed, retry := s.allowInteraction(r); !allowed {
+		writeInteractionRateLimited(w, retry)
+		return
+	}
 	c, err := s.Config(r.Context())
 	if err != nil || !c.Configured {
 		http.Error(w, "unavailable", 503)

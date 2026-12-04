@@ -13,6 +13,7 @@ import {
   Modal,
   PageBody,
   PageToolbar,
+  Pager,
   ProgressBar,
   Table,
   ToolbarButton,
@@ -1589,32 +1590,13 @@ export function MusicImport() {
                   {fingerprintBlockedReason}
                 </span>
               )}
-              {(active.data.total ?? 0) > (active.data.limit || 100) && (
-                <>
-                  <Button
-                    variant="soft"
-                    color="gray"
-                    disabled={page <= 1}
-                    onClick={() => setPage(page - 1)}
-                  >
-                    Previous
-                  </Button>
-                  <span className="rs-muted">
-                    Page {active.data.page ?? page}
-                  </span>
-                  <Button
-                    variant="soft"
-                    color="gray"
-                    disabled={
-                      page * (active.data.limit || 100) >=
-                      (active.data.total ?? 0)
-                    }
-                    onClick={() => setPage(page + 1)}
-                  >
-                    Next
-                  </Button>
-                </>
-              )}
+              <Pager
+                page={active.data.page ?? page}
+                total={active.data.total ?? 0}
+                pageSize={active.data.limit || 100}
+                onPage={setPage}
+                label="Scan file pages"
+              />
             </div>
           </FieldSet>
         )}

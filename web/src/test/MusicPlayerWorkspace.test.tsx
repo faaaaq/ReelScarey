@@ -354,7 +354,7 @@ describe("MusicPlayerWorkspace", () => {
       "2021",
       "3:03",
       "921 kbps",
-      "1.0 MiB",
+      "1 MiB",
       "FLAC",
     ]) {
       expect(within(firstRow).getByRole("cell", { name: value })).toBeVisible();

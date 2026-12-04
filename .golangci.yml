@@ -3,11 +3,13 @@ run:
   timeout: 10m
   tests: true
 linters:
+  # CI's authoritative config is staticcheck.conf, which disables U1000 until
+  # the tracked unused identifiers are removed. `unused` is omitted here so
+  # local golangci-lint runs match CI; enable both together.
   enable:
     - gofmt
     - govet
     - errcheck
-    - unused
     - gocyclo
     - dupl
     - staticcheck

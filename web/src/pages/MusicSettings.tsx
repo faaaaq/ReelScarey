@@ -280,6 +280,8 @@ function ArtistAliases() {
       aliases.reload();
     } catch (err) {
       setError(messageFor(err));
+      // Let the confirm dialog keep itself open and show the failure.
+      throw err;
     } finally {
       setBusy(false);
     }
@@ -350,15 +352,23 @@ function ArtistAliases() {
                 <td>{row.canonical}</td>
                 <td>{row.source}</td>
                 <td>
-                  <Button
-                    size="1"
-                    variant="soft"
+                  <ConfirmDialog
+                    trigger={
+                      <Button
+                        size="1"
+                        variant="soft"
+                        color="red"
+                        disabled={busy}
+                      >
+                        Remove
+                      </Button>
+                    }
+                    title={`Remove the alias “${row.alias}”?`}
+                    description="Scans stop matching this spelling to the catalog artist. Files already registered are not changed."
+                    confirmLabel="Remove alias"
                     color="red"
-                    disabled={busy}
-                    onClick={() => remove(row.id)}
-                  >
-                    Remove
-                  </Button>
+                    onConfirm={() => remove(row.id)}
+                  />
                 </td>
               </tr>
             ))}
@@ -508,11 +518,13 @@ export function MusicSettings() {
           />
           {prefs.data && (
             <form
-              className="mus-search"
+              className="mus-settings-form"
               onSubmit={(e) => void savePreferences(e)}
             >
               <label>
-                Default download profile{" "}
+                <span className="mus-field-label">
+                  Default download profile
+                </span>
                 <select
                   aria-label="Default download profile"
                   value={downloadProfile}
@@ -526,7 +538,7 @@ export function MusicSettings() {
                 </select>
               </label>
               <label>
-                Streaming quality{" "}
+                <span className="mus-field-label">Streaming quality</span>
                 <select
                   aria-label="Streaming quality"
                   value={streamingQuality}
@@ -542,7 +554,7 @@ export function MusicSettings() {
                 </select>
               </label>
               <label>
-                Original-file retention{" "}
+                <span className="mus-field-label">Original-file retention</span>
                 <select
                   aria-label="Original-file retention"
                   value={retention}
@@ -556,7 +568,7 @@ export function MusicSettings() {
                 </select>
               </label>
               <label>
-                Quality fallback{" "}
+                <span className="mus-field-label">Quality fallback</span>
                 <select
                   aria-label="Quality fallback policy"
                   value={fallback}
@@ -569,14 +581,10 @@ export function MusicSettings() {
                   <option value="approve">Ask before falling back</option>
                 </select>
               </label>
-              <Check
-                label="Transcoding enabled"
-                description="Turn off to serve and download original files only."
-                checked={transcodingEnabled}
-                onChange={setTranscodingEnabled}
-              />
               <label>
-                Max concurrent conversions{" "}
+                <span className="mus-field-label">
+                  Max concurrent conversions
+                </span>
                 <select
                   aria-label="Max concurrent conversions"
                   value={maxConversions}
@@ -590,18 +598,27 @@ export function MusicSettings() {
                 </select>
               </label>
               <label>
-                Cache size limit (MB){" "}
+                <span className="mus-field-label">Cache size limit (MB)</span>
                 <TextField.Root
                   aria-label="Cache size limit in megabytes"
                   inputMode="numeric"
                   value={cacheLimit}
                   onChange={(e) => setCacheLimit(e.target.value)}
-                  style={{ width: 90 }}
                 />
               </label>
-              <Button type="submit" disabled={pending}>
-                Save
-              </Button>
+              <div className="mus-settings-form-span">
+                <Check
+                  label="Transcoding enabled"
+                  description="Turn off to serve and download original files only."
+                  checked={transcodingEnabled}
+                  onChange={setTranscodingEnabled}
+                />
+              </div>
+              <div className="mus-settings-form-actions">
+                <Button type="submit" disabled={pending}>
+                  Save
+                </Button>
+              </div>
             </form>
           )}
         </FieldSet>

@@ -139,17 +139,9 @@
   min-height: clamp(210px, 20vw, 320px);
   padding: clamp(22px, 3.4vw, 54px);
   border-radius: 16px;
-  border: 1px solid #ffba743d;
-  background: radial-gradient(
-    ellipse at 80% 65%,
-    #794327,
-    #352b27 45%,
-    #17171b 85%
-  );
-  box-shadow:
-    inset 0 1px #ffffff1a,
-    0 9px 28px #100a0833,
-    0 4px 32px #df813418;
+  border: 1px solid var(--rs-feature-border);
+  background: var(--rs-feature-panel);
+  box-shadow: var(--rs-feature-shadow);
 }
 .dash-feature-art {
   position: absolute;
@@ -170,9 +162,7 @@
   position: absolute;
   inset: 0;
   z-index: -1;
-  background:
-    linear-gradient(90deg, #141315f5, #171619da 38%, #16131530 78%),
-    linear-gradient(0deg, #1413155c, transparent 60%);
+  background: var(--rs-feature-overlay);
 }
 .dash-art-placeholder {
   width: 38%;
@@ -181,24 +171,24 @@
   opacity: 0.6;
 }
 .dash-feature-art .dash-art-placeholder {
-  color: #dfaa7e;
+  color: var(--rs-feature-placeholder);
 }
 .dash-feature-copy {
   display: grid;
   justify-items: start;
   gap: 6px;
   max-width: 62%;
-  color: #e8dfd7;
+  color: var(--rs-feature-ink);
 }
 .dash-feature-label {
-  color: #ffb877;
+  color: var(--rs-feature-label);
   font-size: 0.76rem;
   font-weight: 700;
   letter-spacing: 0.1em;
   text-transform: uppercase;
 }
 .dash-feature h2 {
-  color: #fffaf5;
+  color: var(--rs-feature-heading);
   font-size: clamp(1.9rem, 3.4vw, 3.6rem);
   font-weight: 720;
   line-height: 1.07;
@@ -212,8 +202,8 @@
   gap: 8px;
   margin-top: 10px;
   padding: 8px 14px;
-  color: #271d16;
-  background: linear-gradient(#fffaf3, #e6d9cb);
+  color: var(--rs-feature-action-ink);
+  background: var(--rs-feature-action-bg);
   border-radius: 8px;
   box-shadow:
     inset 0 1px #fff,

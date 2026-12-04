@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -90,6 +92,7 @@ type Server struct {
 	compatMu         sync.Mutex
 	compatAttempts   map[string]compatAttempt
 	subsonicAttempts map[string]compatAttempt
+	warnInsecureOnce sync.Once
 }
 
 type Dependencies struct {
@@ -247,6 +250,28 @@ type MusicService interface {
 	StreamCacheStats(context.Context) (music.StreamCacheStats, error)
 	ClearStreamCache(context.Context) error
 	ResolveProfileKey(context.Context, string) (music.QualityProfile, error)
+}
+
+type requesterRoute struct {
+	pattern string
+	handler func(*Server) http.HandlerFunc
+}
+
+// requesterRoutes is the reviewed set of endpoints a limited requester account
+// may call. The security middleware authorizes the whole /api/v1/requester/
+// prefix, so every route here also needs its own grant, profile and ownership
+// checks; the table test fails when a route is added without review.
+var requesterRoutes = []requesterRoute{
+	{"/api/v1/requester/search/movies", func(s *Server) http.HandlerFunc { return method(http.MethodGet, s.searchMovies) }},
+	{"/api/v1/requester/search/series", func(s *Server) http.HandlerFunc { return method(http.MethodGet, s.searchSeries) }},
+	{"/api/v1/requester/requests", func(s *Server) http.HandlerFunc { return s.requesterRequests }},
+	{"/api/v1/requester/discord", func(s *Server) http.HandlerFunc { return s.requesterDiscord }},
+	{"/api/v1/requester/password", func(s *Server) http.HandlerFunc { return method(http.MethodPut, s.requesterPassword) }},
+	{"/api/v1/requester/lists", func(s *Server) http.HandlerFunc { return s.requesterLists }},
+	{"/api/v1/requester/lists/{id}", func(s *Server) http.HandlerFunc { return method(http.MethodDelete, s.requesterDeleteList) }},
+	{"/api/v1/requester/lists/{id}/refresh", func(s *Server) http.HandlerFunc { return method(http.MethodPost, s.requesterRefreshList) }},
+	{"/api/v1/requester/imdb-csv", func(s *Server) http.HandlerFunc { return method(http.MethodPost, s.requesterIMDbCSV) }},
+	{"/api/v1/requester/requests/{id}/notification/retry", func(s *Server) http.HandlerFunc { return method(http.MethodPost, s.requesterRetryNotification) }},
 }
 
 func New(db *sql.DB, cfg config.Config, logger *slog.Logger, assets fs.FS, version string, deps Dependencies) http.Handler {
@@ -543,16 +568,9 @@ func New(db *sql.DB, cfg config.Config, logger *slog.Logger, assets fs.FS, versi
 	mux.HandleFunc("/api/v1/discord-bot/register", method(http.MethodPost, s.discordBotRegister))
 	mux.HandleFunc("/api/v1/discord-bot/notices/{id}/retry", method(http.MethodPost, s.discordBotRetryNotice))
 	mux.HandleFunc("/api/v1/discord/interactions", s.discordInteraction)
-	mux.HandleFunc("/api/v1/requester/search/movies", method(http.MethodGet, s.searchMovies))
-	mux.HandleFunc("/api/v1/requester/search/series", method(http.MethodGet, s.searchSeries))
-	mux.HandleFunc("/api/v1/requester/requests", s.requesterRequests)
-	mux.HandleFunc("/api/v1/requester/discord", s.requesterDiscord)
-	mux.HandleFunc("/api/v1/requester/password", method(http.MethodPut, s.requesterPassword))
-	mux.HandleFunc("/api/v1/requester/lists", s.requesterLists)
-	mux.HandleFunc("/api/v1/requester/lists/{id}", method(http.MethodDelete, s.requesterDeleteList))
-	mux.HandleFunc("/api/v1/requester/lists/{id}/refresh", method(http.MethodPost, s.requesterRefreshList))
-	mux.HandleFunc("/api/v1/requester/imdb-csv", method(http.MethodPost, s.requesterIMDbCSV))
-	mux.HandleFunc("/api/v1/requester/requests/{id}/notification/retry", method(http.MethodPost, s.requesterRetryNotification))
+	for _, route := range requesterRoutes {
+		mux.HandleFunc(route.pattern, route.handler(s))
+	}
 	mux.HandleFunc("/api/v1/requests", method(http.MethodGet, s.adminRequests))
 	mux.HandleFunc("/api/v1/requests/{id}/{action}", method(http.MethodPost, s.requestAction))
 	mux.HandleFunc("/api/v1/providers/tvdb", s.tvdbSettings)
@@ -703,6 +721,7 @@ func New(db *sql.DB, cfg config.Config, logger *slog.Logger, assets fs.FS, versi
 		fail(w, 404, "not_found", "This API endpoint does not exist.")
 	})
 	mux.HandleFunc("/", frontend(assets))
+	s.warnInsecureBind()
 	return s.middleware(s.security(mux))
 }
 
@@ -920,32 +939,235 @@ func (s *Server) sameOrigin(r *http.Request) bool {
 	return err == nil && u.Scheme == scheme && strings.EqualFold(u.Host, r.Host) && u.Path == "" && u.RawQuery == "" && u.Fragment == "" && u.User == nil
 }
 
+// spaRoutes is the one table of client-side routes. A ":id" segment matches a
+// positive numeric identifier and ":section" matches one settings section.
+// Direct GETs for these paths serve the application shell so a browser reload
+// works everywhere the React router does. The route scan test derives the same
+// list from web/src/App.tsx, so adding a page there without adding it here
+// fails the httpapi tests.
+var spaRoutes = []string{
+	"/",
+	"/login",
+	"/account/password",
+	"/movies",
+	"/movies/:id",
+	"/series",
+	"/series/:id",
+	"/anime",
+	"/search",
+	"/releases",
+	"/releases/blacklist",
+	"/activity",
+	"/timeline",
+	"/watch-activity",
+	"/automation",
+	"/subtitles",
+	"/settings",
+	"/settings/:section",
+	"/setup",
+	"/system",
+	"/indexers",
+	"/import",
+	"/wanted",
+	"/calendar",
+	"/requests",
+	"/accounts",
+	"/organization",
+	"/jobs/:plan",
+	"/backups",
+	"/storage",
+	"/storage/insights",
+	"/download-clients",
+	"/metadata-refresh",
+	"/notifications",
+	"/api-keys",
+	"/media-servers",
+	"/language-profiles",
+	"/diagnostics",
+	"/duplicates",
+	"/announces",
+	"/torrents",
+	"/usenet",
+	"/youtube",
+	"/youtube/subscriptions",
+	"/youtube/shows",
+	"/youtube/downloads",
+	"/youtube/library",
+	"/music",
+	"/music/player",
+	"/music/import",
+	"/music/server",
+	"/music/discover",
+	"/music/organize",
+	"/music/wanted",
+	"/music/settings",
+	"/music/artists/:id",
+	"/music/albums/:id",
+}
+
+// spaRouteMatches reports whether a request path belongs to one table entry.
+// Numeric ":id" segments are validated as positive integers so a path such as
+// "/movies/abc" is not treated as a page. ":plan" accepts organization plan
+// identifiers, which are strings like "p1" or "zzzz-degraded". The router
+// receives a percent-decoded path, so dot-segments and encoded slashes are
+// rejected after decoding.
+func spaRouteMatches(pattern, requestPath string) bool {
+	if !strings.Contains(pattern, ":") {
+		return pattern == requestPath
+	}
+	patternParts := strings.Split(strings.Trim(pattern, "/"), "/")
+	requestParts := strings.Split(strings.Trim(requestPath, "/"), "/")
+	if len(patternParts) != len(requestParts) {
+		return false
+	}
+	for i, part := range patternParts {
+		switch part {
+		case ":id":
+			id, err := strconv.ParseInt(requestParts[i], 10, 64)
+			if err != nil || id < 1 {
+				return false
+			}
+		case ":plan":
+			if !validPlanSegment(requestParts[i]) {
+				return false
+			}
+		case ":section":
+			if requestParts[i] == "" {
+				return false
+			}
+		default:
+			if part != requestParts[i] {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// validPlanSegment reports whether a /jobs/<plan> deep link names a single
+// organization plan. It allows the identifier alphabet but no separator or
+// parent-directory segment.
+func validPlanSegment(segment string) bool {
+	if segment == "" || segment == "." || segment == ".." {
+		return false
+	}
+	for _, r := range segment {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case r == '.', r == '_', r == '~', r == '-':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func spaRouteAllowed(requestPath string) bool {
+	for _, pattern := range spaRoutes {
+		if spaRouteMatches(pattern, requestPath) {
+			return true
+		}
+	}
+	return false
+}
+
+// minCompressedAssetSize keeps tiny assets out of the compression path where
+// the gzip header would cost more than it saves.
+const minCompressedAssetSize = 1024
+
+// compressibleAsset reports whether an embedded asset is a textual format
+// worth compressing. Images, fonts, archives and media are already compressed.
+func compressibleAsset(name string) bool {
+	switch strings.ToLower(path.Ext(name)) {
+	case ".css", ".html", ".js", ".json", ".map", ".mjs", ".svg", ".txt", ".webmanifest", ".xml":
+		return true
+	}
+	return false
+}
+
+// acceptsGzip reports whether the client explicitly allows gzip and has not
+// disabled it with a zero quality value.
+func acceptsGzip(header string) bool {
+	for _, entry := range strings.Split(header, ",") {
+		fields := strings.Split(strings.TrimSpace(entry), ";")
+		if !strings.EqualFold(strings.TrimSpace(fields[0]), "gzip") {
+			continue
+		}
+		quality := 1.0
+		for _, parameter := range fields[1:] {
+			key, value, ok := strings.Cut(strings.TrimSpace(parameter), "=")
+			if !ok || !strings.EqualFold(strings.TrimSpace(key), "q") {
+				continue
+			}
+			parsed, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+			if err != nil {
+				return true
+			}
+			quality = parsed
+		}
+		return quality > 0
+	}
+	return false
+}
+
+func assetContentType(name string) string {
+	if value := mime.TypeByExtension(path.Ext(name)); value != "" {
+		return value
+	}
+	return "application/octet-stream"
+}
+
+func gzipAsset(data []byte) ([]byte, bool) {
+	var buffer bytes.Buffer
+	writer, err := gzip.NewWriterLevel(&buffer, gzip.DefaultCompression)
+	if err != nil {
+		return nil, false
+	}
+	if _, err := writer.Write(data); err != nil {
+		return nil, false
+	}
+	if err := writer.Close(); err != nil {
+		return nil, false
+	}
+	if buffer.Len() >= len(data) {
+		return nil, false
+	}
+	return buffer.Bytes(), true
+}
+
 func frontend(assets fs.FS) http.HandlerFunc {
 	files := http.FileServer(http.FS(assets))
-	routes := map[string]bool{"/": true, "/login": true, "/movies": true, "/series": true, "/anime": true, "/youtube": true, "/organization": true, "/search": true, "/releases": true, "/activity": true, "/timeline": true, "/watch-activity": true, "/automation": true, "/subtitles": true, "/settings": true, "/setup": true, "/system": true, "/indexers": true, "/import": true, "/wanted": true, "/calendar": true, "/requests": true}
-	routes["/backups"] = true
-	routes["/storage"] = true
-	routes["/download-clients"] = true
-	routes["/metadata-refresh"] = true
-	routes["/youtube/subscriptions"] = true
-	routes["/announces"] = true
-	routes["/torrents"] = true
-	routes["/usenet"] = true
-	routes["/music"] = true
-	routes["/music/import"] = true
-	routes["/music/server"] = true
-	routes["/music/discover"] = true
-	routes["/music/organize"] = true
-	routes["/music/wanted"] = true
-	routes["/music/settings"] = true
-	routes["/notifications"] = true
-	routes["/api-keys"] = true
-	routes["/media-servers"] = true
-	routes["/diagnostics"] = true
-	routes["/storage/insights"] = true
-	routes["/language-profiles"] = true
-	routes["/duplicates"] = true
-	routes["/releases/blacklist"] = true
+	// Immutable build assets are compressed once per process; a nil entry marks
+	// an asset that did not benefit from gzip so it is not retried per request.
+	var encodedAssets sync.Map
+	serveAsset := func(w http.ResponseWriter, r *http.Request, name string, info fs.FileInfo) {
+		compressible := compressibleAsset(name)
+		if compressible {
+			w.Header().Add("Vary", "Accept-Encoding")
+		}
+		if compressible && info.Size() >= minCompressedAssetSize && w.Header().Get("Content-Encoding") == "" && acceptsGzip(r.Header.Get("Accept-Encoding")) {
+			var encoded []byte
+			if cached, ok := encodedAssets.Load(name); ok {
+				encoded, _ = cached.([]byte)
+			} else {
+				body, err := fs.ReadFile(assets, name)
+				if err == nil {
+					if value, ok := gzipAsset(body); ok {
+						encoded = value
+					}
+					encodedAssets.Store(name, encoded)
+				}
+			}
+			if len(encoded) > 0 {
+				w.Header().Set("Content-Type", assetContentType(name))
+				w.Header().Set("Content-Encoding", "gzip")
+				w.Header().Set("Content-Length", strconv.Itoa(len(encoded)))
+				http.ServeContent(w, r, name, info.ModTime(), bytes.NewReader(encoded))
+				return
+			}
+		}
+		files.ServeHTTP(w, r)
+	}
 	serveIndex := func(w http.ResponseWriter, r *http.Request, status int) {
 		body, err := fs.ReadFile(assets, "index.html")
 		if err != nil {
@@ -966,11 +1188,7 @@ func frontend(assets fs.FS) http.HandlerFunc {
 			return
 		}
 		name := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
-		seriesID, seriesErr := strconv.ParseInt(strings.TrimPrefix(r.URL.Path, "/series/"), 10, 64)
-		movieID, movieErr := strconv.ParseInt(strings.TrimPrefix(r.URL.Path, "/movies/"), 10, 64)
-		musicArtistID, musicArtistErr := strconv.ParseInt(strings.TrimPrefix(r.URL.Path, "/music/artists/"), 10, 64)
-		musicAlbumID, musicAlbumErr := strconv.ParseInt(strings.TrimPrefix(r.URL.Path, "/music/albums/"), 10, 64)
-		if routes[r.URL.Path] || strings.HasPrefix(r.URL.Path, "/settings/") || (strings.HasPrefix(r.URL.Path, "/series/") && seriesErr == nil && seriesID > 0) || (strings.HasPrefix(r.URL.Path, "/movies/") && movieErr == nil && movieID > 0) || (strings.HasPrefix(r.URL.Path, "/music/artists/") && musicArtistErr == nil && musicArtistID > 0) || (strings.HasPrefix(r.URL.Path, "/music/albums/") && musicAlbumErr == nil && musicAlbumID > 0) {
+		if spaRouteAllowed(r.URL.Path) {
 			serveIndex(w, r, http.StatusOK)
 			return
 		}
@@ -979,7 +1197,7 @@ func frontend(assets fs.FS) http.HandlerFunc {
 			if strings.HasPrefix(name, "assets/") {
 				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 			}
-			files.ServeHTTP(w, r)
+			serveAsset(w, r, name, info)
 			return
 		}
 		// Unknown extensionless paths are client-side routes. Serve the

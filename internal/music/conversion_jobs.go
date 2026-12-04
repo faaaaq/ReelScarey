@@ -359,8 +359,19 @@ func (s *Service) conversionStillClaimed(ctx context.Context, id int64, owner st
 // runConversion converts the claimed file and publishes the output. Every
 // state-changing write is guarded by (id, work_owner, state='processing') so
 // a cancel or retry decided while the conversion runs is always honored.
-func (s *Service) runConversion(ctx context.Context, job ConversionJob, owner string) error {
+func (s *Service) runConversion(ctx context.Context, job ConversionJob, owner string) (err error) {
 	base := context.WithoutCancel(ctx)
+	// A panic anywhere in the conversion handler fails this job instead of
+	// crashing the process. The terminal write is bounded so a hung database
+	// cannot wedge the recovery.
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Default().Error("music conversion panicked", "job_id", job.ID, "panic", r)
+			panicCtx, cancel := context.WithTimeout(base, 15*time.Second)
+			defer cancel()
+			s.failConversionPanic(panicCtx, job, owner)
+		}
+	}()
 	// The stage directory is cleaned when this run ends, whatever the
 	// outcome: success publishes and removes it, failure cleans it, and a
 	// cancelled run discards its staged bytes.
@@ -372,6 +383,14 @@ func (s *Service) runConversion(ctx context.Context, job ConversionJob, owner st
 	stop := make(chan struct{})
 	defer close(stop)
 	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				slog.Default().Error("music conversion lease renewer panicked", "job_id", job.ID, "panic", r)
+				panicCtx, cancel := context.WithTimeout(base, 15*time.Second)
+				defer cancel()
+				s.failConversionPanic(panicCtx, job, owner)
+			}
+		}()
 		ticker := time.NewTicker(conversionLeaseSeconds * time.Second / 3)
 		defer ticker.Stop()
 		for {
@@ -471,6 +490,16 @@ func (s *Service) interruptConversion(ctx context.Context, job ConversionJob, ow
 		SET state='queued', error='The conversion was interrupted by a shutdown and will retry.', progress=0, work_owner='', work_until=0, updated_at=unixepoch()
 		WHERE id=? AND work_owner=? AND state='processing'`, job.ID, owner)
 	return err
+}
+
+// failConversionPanic records a permanent failure after a panic in the
+// conversion handler or its lease renewer. A panic is a defect, not a retryable
+// provider condition, so the source is retained and the row is not requeued.
+func (s *Service) failConversionPanic(ctx context.Context, job ConversionJob, owner string) {
+	_, _ = s.store.db.ExecContext(ctx, `UPDATE music_conversion_jobs
+		SET state='failed', error=?, progress=0, work_owner='', work_until=0, updated_at=unixepoch()
+		WHERE id=? AND work_owner=? AND state='processing'`,
+		"The conversion stopped unexpectedly. The source was retained; review the queue before retrying.", job.ID, owner)
 }
 
 // finishConversionFailure records an honest failure. Attempts below the limit

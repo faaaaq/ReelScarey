@@ -1031,7 +1031,7 @@ newest grab/rejection rows. See [AUTOMATION.md](docs/AUTOMATION.md).
 
 ## Post-0.40 feature record (docs-backed)
 
-The sections above stop at 0.40; the application is now 0.51.x. These
+The sections above stop at 0.40; the application is now 0.54.x (0.54.88). These
 capabilities are implemented and documented in `docs/`:
 
 - Named qBittorrent, SABnzbd, NZBGet and Transmission clients, per-protocol

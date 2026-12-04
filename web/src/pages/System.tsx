@@ -20,8 +20,12 @@ import {
   ToolbarSection,
   formatDuration,
 } from "../ui";
-import { api, messageFor, type System } from "../api";
+import { api, messageFor, notifyUnauthorized, type System } from "../api";
 import { PageHeading, RequestState } from "../components";
+import {
+  builtinClientSummary,
+  type Builtin as BuiltinClient,
+} from "./DownloadClients";
 import { useResource } from "../useResource";
 import "./Admin.css";
 
@@ -169,6 +173,7 @@ export function SystemChecks() {
       <PageBody>
         <PageHeading title="Status" />
         <SystemAbout />
+        <DownloadClientStatus />
         <h2 className="adm-section-title">Health</h2>
         <RequestState
           loading={resource.loading}
@@ -310,6 +315,63 @@ export function SystemChecks() {
   );
 }
 
+function DownloadClientStatus() {
+  const client = useResource<BuiltinClient>("/download-clients/builtin");
+  const summary = client.data ? builtinClientSummary(client.data) : undefined;
+  return (
+    <FieldSet
+      legend="Download clients"
+      description="The built-in client ships with the Docker image. Its state here matches the Download clients page."
+      actions={
+        <Button asChild size="1" variant="soft">
+          <Link to="/download-clients">Manage clients</Link>
+        </Button>
+      }
+    >
+      <RequestState
+        loading={client.loading}
+        error={client.error}
+        code={client.code}
+        retry={client.reload}
+      />
+      {client.data && summary && (
+        <>
+          <p>
+            Built-in qBittorrent:{" "}
+            <Badge color={summary.color}>{summary.label}</Badge>
+            {client.data.present &&
+            client.data.enabled &&
+            client.data.state === "running"
+              ? " · Enabled for downloads"
+              : ""}
+          </p>
+          <p className="rs-muted">{summary.detail}</p>
+        </>
+      )}
+    </FieldSet>
+  );
+}
+
+/**
+ * Prometheus metrics are text, so they cannot go through the JSON api()
+ * helper. This thin wrapper still reports an expired session through the
+ * shared unauthorized path.
+ */
+async function fetchMetricsText(): Promise<string> {
+  const response = await fetch("/api/v1/metrics", {
+    credentials: "same-origin",
+    headers: { Accept: "text/plain" },
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!response.ok) {
+    notifyUnauthorized(response.status, "/metrics");
+    throw new Error(
+      `The server answered metrics with HTTP ${response.status}.`,
+    );
+  }
+  return response.text();
+}
+
 function MetricsPanel() {
   const [content, setContent] = useState("");
   const [loading, setLoading] = useState(false);
@@ -321,16 +383,7 @@ function MetricsPanel() {
     setError("");
     setNotice("");
     try {
-      const response = await fetch("/api/v1/metrics", {
-        credentials: "same-origin",
-        headers: { Accept: "text/plain" },
-        signal: AbortSignal.timeout(15000),
-      });
-      if (!response.ok)
-        throw new Error(
-          `The server answered metrics with HTTP ${response.status}.`,
-        );
-      setContent(await response.text());
+      setContent(await fetchMetricsText());
     } catch (e) {
       setError(
         e instanceof Error

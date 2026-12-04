@@ -3,17 +3,27 @@ export function pageParam(value: string | null | undefined) {
   return value && /^[1-9][0-9]*$/.test(value) ? Number(value) : 1;
 }
 
-/** Binary byte size, e.g. "1.4 GiB". */
-export function formatBytes(value: number | null | undefined, digits = 1) {
-  if (!value || value < 0) return "0 B";
-  const units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
+const byteUnits = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
+
+/** One binary byte core shared by formatBytes and releaseBytes. */
+function byteLabel(value: number, digits: number) {
   let size = value;
   let unit = 0;
-  while (size >= 1024 && unit < units.length - 1) {
+  while (size >= 1024 && unit < byteUnits.length - 1) {
     size /= 1024;
     unit++;
   }
-  return `${size.toFixed(unit === 0 ? 0 : digits)} ${units[unit]}`;
+  const fixed = size.toFixed(unit === 0 ? 0 : digits);
+  // Whole sizes read naturally as "2 GiB" while fractions keep their
+  // precision ("1.5 GiB"). Only an all-zero fraction is dropped.
+  const label = fixed.replace(/\.0+$/, "");
+  return `${label} ${byteUnits[unit]}`;
+}
+
+/** Binary byte size, e.g. "1.4 GiB". */
+export function formatBytes(value: number | null | undefined, digits = 1) {
+  if (!value || value < 0) return "0 B";
+  return byteLabel(value, digits);
 }
 
 /** Transfer rate; zero renders as an em dash unless `zero` is given. */
@@ -47,10 +57,19 @@ export function formatDuration(seconds: number | null | undefined) {
   return `${s}s`;
 }
 
+const timestampFormat = new Intl.DateTimeFormat(undefined, {
+  year: "numeric",
+  month: "short",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+  second: "2-digit",
+});
+
 /** Local date and time from a Unix timestamp in seconds. */
 export function formatTimestamp(seconds: number | null | undefined) {
   if (!seconds || seconds <= 0) return "—";
-  return new Date(seconds * 1000).toLocaleString();
+  return timestampFormat.format(new Date(seconds * 1000));
 }
 
 /** "5 minutes ago" style relative time from a Unix timestamp in seconds. */
@@ -74,11 +93,7 @@ export function episodeCode(season: number, episode: number) {
 /** Release size; an unknown or non-positive size is labeled honestly. */
 export function releaseBytes(size: number) {
   if (size <= 0) return "Size unknown";
-  const units = ["B", "KiB", "MiB", "GiB", "TiB"];
-  const n = Math.min(Math.floor(Math.log(size) / Math.log(1024)), 4);
-  return `${(size / 1024 ** n).toLocaleString(undefined, {
-    maximumFractionDigits: n ? 1 : 0,
-  })} ${units[n]}`;
+  return byteLabel(size, 1);
 }
 
 /** Reads an uploaded file across browsers that lack File.arrayBuffer. */

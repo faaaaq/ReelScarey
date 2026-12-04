@@ -110,12 +110,36 @@ describe("AuthGate session expiry", () => {
     expect(
       within(dialog).getByRole("heading", { name: "Sign in" }),
     ).toBeInTheDocument();
-    // ...and the API error must still be reported honestly to the page.
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Session expired.",
+    // The modal moves focus into the form and marks the app behind it inert.
+    await waitFor(() =>
+      expect(dialog.contains(document.activeElement)).toBe(true),
     );
+    expect(dialog).toHaveAttribute("aria-modal", "true");
+    // The overlay covers the viewport even though there is no dedicated CSS
+    // class for it; the inline geometry is part of the contract.
+    expect(dialog).toHaveStyle({
+      position: "fixed",
+      width: "100%",
+      height: "100%",
+    });
+    expect(
+      screen.getByLabelText("draft").closest('[aria-hidden="true"]'),
+    ).not.toBeNull();
+    // ...and the API error must still be reported honestly to the page. The
+    // background is aria-hidden by the modal, so query its text directly.
+    expect(await screen.findByText("Session expired.")).toBeVisible();
     // The app must stay mounted: the unsaved draft survives.
     expect(screen.getByLabelText("draft")).toHaveValue("half-written review");
+
+    // Tab never escapes the dialog, and Escape cannot dismiss a session that
+    // still needs re-authentication.
+    await user.tab();
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    await user.keyboard("{Escape}");
+    expect(
+      screen.getByRole("dialog", { name: "Session expired" }),
+    ).toBeInTheDocument();
+    expect(dialog.contains(document.activeElement)).toBe(true);
 
     await user.type(within(dialog).getByLabelText("Username"), "testadmin");
     await user.type(within(dialog).getByLabelText("Password"), "password");

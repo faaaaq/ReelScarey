@@ -21,7 +21,10 @@ import (
 	"github.com/faaaaq/ReelScarey/internal/securestore"
 )
 
-type fixtureIndexer struct{ query, category, hash string }
+type fixtureIndexer struct {
+	query, category, hash string
+	beforeFetch           func()
+}
 
 func (*fixtureIndexer) Test(context.Context, IndexerConfig) error { return nil }
 func (f *fixtureIndexer) Search(_ context.Context, c IndexerConfig, q string) ([]Candidate, error) {
@@ -33,6 +36,9 @@ func (f *fixtureIndexer) Recent(ctx context.Context, c IndexerConfig) ([]Candida
 	return f.Search(ctx, c, "")
 }
 func (f *fixtureIndexer) Fetch(_ context.Context, _ IndexerConfig, v Candidate) (Payload, string, error) {
+	if f.beforeFetch != nil {
+		f.beforeFetch()
+	}
 	if f.hash != "" {
 		return Payload{Magnet: "magnet:?xt=urn:btih:" + f.hash}, f.hash, nil
 	}
@@ -67,9 +73,15 @@ type fixtureClient struct {
 	webseeds     []TorrentWebSeed
 	pieces       []int
 	beforeAdd    func()
+	testFn       func(context.Context) (string, error)
 }
 
-func (*fixtureClient) Test(context.Context, ClientConfig) (string, error) { return "2.11.3", nil }
+func (f *fixtureClient) Test(ctx context.Context, _ ClientConfig) (string, error) {
+	if f.testFn != nil {
+		return f.testFn(ctx)
+	}
+	return "2.11.3", nil
+}
 func (f *fixtureClient) Find(_ context.Context, _ ClientConfig, hash string) (*Torrent, error) {
 	if f.offline {
 		return nil, unavailable("test client offline")

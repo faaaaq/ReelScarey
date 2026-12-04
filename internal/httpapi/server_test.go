@@ -33,7 +33,11 @@ func rawFixtureWithDefaultToken(t *testing.T, provider metadata.MovieProvider, d
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	assets := fstest.MapFS{"index.html": {Data: []byte("<!doctype html><title>ReelScarey</title>")}, "assets/app.js": {Data: []byte("console.log('asset')")}}
+	assets := fstest.MapFS{
+		"index.html":        {Data: []byte("<!doctype html><title>ReelScarey</title>")},
+		"assets/app.js":     {Data: []byte("console.log('asset')")},
+		"assets/vendor.css": {Data: []byte(strings.Repeat(".vendor{color:#123456}\n", 256))},
+	}
 	authService, err := auth.New(context.Background(), db, dir)
 	if err != nil {
 		t.Fatal(err)

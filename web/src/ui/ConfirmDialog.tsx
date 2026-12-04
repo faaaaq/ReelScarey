@@ -27,7 +27,10 @@ export function ConfirmDialog({
   description?: ReactNode;
   confirmLabel?: string;
   cancelLabel?: string;
-  /** Kept for call-site compatibility; renders as the shared danger token. */
+  /**
+   * Confirm button tone: blue is the primary accent, orange is caution and red
+   * (the default) is danger.
+   */
   color?: "red" | "orange" | "blue";
   onConfirm: () => void | Promise<void>;
 }) {
@@ -69,7 +72,13 @@ export function ConfirmDialog({
             </Button>
           </ModalClose>
           <Button
-            className={color === "blue" ? undefined : "rs-btn-danger"}
+            className={
+              color === "red"
+                ? "rs-btn-danger"
+                : color === "orange"
+                  ? "rs-btn-attention"
+                  : undefined
+            }
             disabled={busy}
             onClick={() => void handleConfirm()}
           >

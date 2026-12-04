@@ -8,6 +8,7 @@ type Icon = ComponentProps<typeof ToolbarButton>["icon"];
 export function ToolbarMenu({
   icon,
   label,
+  shortLabel,
   menuLabel,
   value,
   options,
@@ -16,6 +17,8 @@ export function ToolbarMenu({
 }: {
   icon: Icon;
   label: string;
+  /** Shorter visible label on narrow screens; the full name stays accessible. */
+  shortLabel?: string;
   /** Accessible name of the menu trigger, e.g. "Media type". */
   menuLabel: string;
   value: string;
@@ -30,6 +33,7 @@ export function ToolbarMenu({
         <ToolbarButton
           icon={icon}
           label={label}
+          shortLabel={shortLabel}
           aria-label={`${menuLabel}: ${current?.label ?? value}`}
           title={`${menuLabel}: ${current?.label ?? value}`}
           className={

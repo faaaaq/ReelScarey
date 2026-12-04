@@ -72,6 +72,16 @@ function setup(path: string, recovery = false, fail = false) {
         uptime_seconds: 3700,
         paths: { config: "/config", media: "/media", downloads: "/downloads" },
       });
+    if (url.endsWith("/download-clients/builtin"))
+      return Response.json({
+        present: true,
+        enabled: true,
+        state: "running",
+        revision: 1,
+        peer_port: 6881,
+        active_jobs: 0,
+        name: "Built-in qBittorrent",
+      });
     if (url.endsWith("/api/v1/metrics"))
       return new Response('reelscarey_queue_depth{queue="downloads"} 2\n', {
         status: 200,
@@ -102,6 +112,8 @@ describe("installation and recovery", () => {
     const fetch = setup("/system");
     await screen.findByText("No checks run this session");
     expect(await screen.findByText("9.9.9-test")).toBeVisible();
+    // Status reports the built-in client from the same fields Download clients uses.
+    expect(await screen.findByText("Running")).toBeVisible();
     expect(fetch.mock.calls.some(([, o]) => o?.method === "POST")).toBe(false);
     await userEvent.click(screen.getByRole("button", { name: "Run checks" }));
     expect(await screen.findByText("Passed")).toBeVisible();

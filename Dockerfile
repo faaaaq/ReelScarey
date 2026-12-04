@@ -1,12 +1,14 @@
 # syntax=docker/dockerfile:1
-FROM node:24-bookworm-slim AS frontend
+# Base images are pinned by digest so a rebuilt release uses the same bytes.
+# Bump both the tag and digest together when intentionally upgrading.
+FROM node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f AS frontend
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci
 COPY web/ ./
 RUN npm run format:check && npm run check && npm test && npm run build
 
-FROM golang:1.27.4-bookworm AS backend
+FROM golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS backend
 WORKDIR /src
 RUN sed -i 's/^Components: main$/Components: main contrib non-free non-free-firmware/' /etc/apt/sources.list.d/debian.sources \
     && apt-get update \
@@ -28,7 +30,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
 ARG VERSION=0.54.88
 RUN --mount=type=cache,target=/root/.cache/go-build CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/reelscarey ./cmd/reelscarey
 
-FROM debian:bookworm-slim AS youtube-tools
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS youtube-tools
 COPY scripts/yt-dlp-requirements.txt /tmp/yt-dlp-requirements.txt
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates python3 python3-venv \
     && python3 -m venv /opt/reelscarey-yt-dlp \
@@ -40,7 +42,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 # hash-verified lock in scripts/tidaler-requirements.txt (regenerate after any
 # version bump); scripts/tidal-find-links vendors the two wheels PyPI only
 # ships as sdists (pyaes, ratelimit) so the lock verifies end to end.
-FROM python:3.12-slim-bookworm AS tidal-tools
+FROM python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64 AS tidal-tools
 COPY scripts/tidal-provider.py /tmp/tidal-provider.py
 COPY scripts/tidaler-requirements.txt /tmp/tidaler-requirements.txt
 COPY scripts/tidal-find-links/ /tmp/tidal-find-links/
@@ -50,7 +52,7 @@ RUN python3 -m venv /opt/reelscarey-tidal \
     && mv /tmp/tidal-provider.py /opt/reelscarey-tidal/bin/tidal-provider.py \
     && chmod 755 /opt/reelscarey-tidal/bin/tidal-provider.py
 
-FROM debian:bookworm-slim AS runtime
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS runtime
 # sabnzbdplus is in Debian's contrib component; par2 is in main. The sources
 # line above enables both, and unrar comes from non-free for SABnzbd.
 RUN sed -i 's/^Components: main$/Components: main contrib non-free non-free-firmware/' /etc/apt/sources.list.d/debian.sources \
@@ -61,7 +63,7 @@ RUN sed -i 's/^Components: main$/Components: main contrib non-free non-free-firm
     && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin reelscarey \
     && mkdir -p /config /media /downloads /youtube-staging /backups /data \
     && chown 10001:10001 /config /media /downloads /youtube-staging /backups /data \
-    && chmod 1777 /data
+    && chmod 0755 /data
 COPY --from=youtube-tools /opt/reelscarey-yt-dlp /opt/reelscarey-yt-dlp
 # The TIDAL venv requires Python >=3.12 (tidaler pin), but the runtime's apt
 # python3 is 3.11. Copy the interpreter, stdlib and libpython from the
