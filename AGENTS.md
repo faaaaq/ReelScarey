@@ -290,10 +290,10 @@ rollback; do not describe it as audio alignment, OCR or translation.
 
 ## Live server access
 
-The live test server is scareypit at 192.168.1.47, user faaaaq. Connect only
+The live test server is scareypit at 192.168.10.46, user faaaaq. Connect only
 with the dedicated acceptance key, never a default key:
 
-    ssh -i ~/.ssh/reelscarey_acceptance -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=5 faaaaq@192.168.1.47
+    ssh -i ~/.ssh/reelscarey_acceptance -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=5 faaaaq@192.168.10.46
 
 `faaaq` (three a's) is never a valid account; the account always has four a's
 after the leading `f`.
