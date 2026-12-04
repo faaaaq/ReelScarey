@@ -35,10 +35,10 @@ func wordAfter(text string, index int) bool {
 	return unicode.IsLetter(r) || unicode.IsDigit(r)
 }
 func animeTitleMatches(prefix string, t Target) bool {
-	prefix = Normalize(prefix)
+	prefix = foldTitle(prefix)
 	titles := append([]string{t.Title}, t.AlternateTitles...)
 	for _, title := range titles {
-		base := Normalize(title)
+		base := foldTitle(title)
 		if base == "" {
 			continue
 		}

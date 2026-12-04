@@ -130,6 +130,16 @@ func Normalize(s string) string {
 	return strings.Join(strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }), " ")
 }
 
+// foldTitle is Normalize with apostrophes removed, so common release spellings
+// such as "Returners" and "Returner's" compare equal without forcing the owner
+// to add an alternate title. It is used only for title-prefix evidence, never
+// for release scoring or exclusion matching.
+func foldTitle(s string) string {
+	s = strings.ReplaceAll(s, "'", "")
+	s = strings.ReplaceAll(s, "\u2019", "")
+	return Normalize(s)
+}
+
 var extraEpisode = regexp.MustCompile(`(?i)^[^a-z0-9]*(?:e[0-9]{1,3}|[0-9]{1,3})(?:[^a-z0-9]|$)`)
 
 // bracketPrefix matches bracketed group tags at the start of a title segment.
@@ -139,8 +149,8 @@ var extraEpisode = regexp.MustCompile(`(?i)^[^a-z0-9]*(?:e[0-9]{1,3}|[0-9]{1,3})
 var bracketPrefix = regexp.MustCompile(`\[[^\]]*\]`)
 
 func identifyStandard(title string, t Target) bool {
-	n := Normalize(title)
-	base := Normalize(t.Title)
+	n := foldTitle(title)
+	base := foldTitle(t.Title)
 	if base == "" {
 		return false
 	}
@@ -161,7 +171,7 @@ func identifyStandard(title string, t Target) bool {
 	// without incorrectly accepting broader substrings.
 	rawPrefix := title[:start]
 	cleanPrefix := bracketPrefix.ReplaceAllString(rawPrefix, " ")
-	prefix := Normalize(cleanPrefix)
+	prefix := foldTitle(cleanPrefix)
 	if prefix == base || (t.Year != nil && prefix == base+" "+strconv.Itoa(*t.Year)) {
 		return true
 	}

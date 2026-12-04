@@ -54,7 +54,9 @@ year. TV matches require the canonical show title (optionally its year) and one
 exact SxxEyy token; a single presenter or host name may lead the release title as
 long as the canonical show title closes the episode prefix as a whole word (for
 example "Jimmy Carrs Am I The Asshole S02E02" for "Am I the Asshole?"), so
-run-together or reversed prefixes stay rejected. Pack/range/ambiguous names are
+run-together or reversed prefixes stay rejected. Apostrophes are ignored when
+comparing the show title, so "Returner's" and "Returners" match. Pack/range/
+ambiguous names are
 excluded from automatic selection; manual episode/season searching and mapping
 remain available.
 Resolution must be explicitly labeled. Camera recordings, screeners, samples,
