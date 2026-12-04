@@ -33,7 +33,7 @@ the final-tag pulls. The verified multi-architecture manifest digest for
 `sha256:9b16030e1a9a3010a8ec68e104cd0d6ebad5a47a3e4d799a731b04e9696abe53`.
 CI run `47280617877` also passed.
 
-Live deployment is pending: SSH to scareypit (`192.168.1.47`) timed out from
-this execution environment, so the Compose upgrade was not performed. The live
-stack remains on `0.54.84` until the owner runs the documented upgrade with
-`/home/faaaaq/configs/reelscarey/compose.yml` updated to `0.54.85`.
+Live deployment completed on 2026-12-04: `/home/faaaaq/configs/reelscarey/compose.yml`
+was backed up to `compose.yml.bak-0.54.85`, the config tree was backed up to
+`config-backup-0.54.85`, the image was pulled, and the `reelscarey` container
+was recreated. Startup logged version `0.54.85` and the container is healthy.
