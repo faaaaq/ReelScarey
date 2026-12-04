@@ -29,7 +29,7 @@ describe("anime english dub settings", () => {
         path === "/api/v1/library/anime/dub-test" &&
         options?.method === "POST"
       ) {
-        return Response.json({ matches: true });
+        return Response.json({ matches: true, qualifies: true });
       }
       if (
         path === "/api/v1/library/anime/english-dub" &&
@@ -54,7 +54,9 @@ describe("anime english dub settings", () => {
       "Show Eng Dub 01",
     );
     await userEvent.click(screen.getByRole("button", { name: "Test" }));
-    expect(await screen.findByText("Matches")).toBeVisible();
+    expect(
+      await screen.findByText("Matches and proves English audio"),
+    ).toBeVisible();
     await userEvent.click(
       screen.getByRole("button", { name: "Enable for all anime" }),
     );

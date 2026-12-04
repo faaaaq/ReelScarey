@@ -1143,7 +1143,10 @@ export function AnimeDubSettings() {
   const prefs = useResource<AnimePreferences>("/library/anime/preferences");
   const [rule, setRule] = useState("");
   const [testTitle, setTestTitle] = useState("");
-  const [testResult, setTestResult] = useState<boolean | null>(null);
+  const [testResult, setTestResult] = useState<{
+    matches: boolean;
+    qualifies: boolean;
+  } | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -1179,14 +1182,14 @@ export function AnimeDubSettings() {
     setBusy(true);
     setError("");
     try {
-      const result = await api<{ matches: boolean }>(
+      const result = await api<{ matches: boolean; qualifies: boolean }>(
         "/library/anime/dub-test",
         {
           method: "POST",
           body: JSON.stringify({ rule, title: testTitle.trim() }),
         },
       );
-      setTestResult(result.matches);
+      setTestResult({ matches: result.matches, qualifies: result.qualifies });
     } catch (e) {
       setError(messageFor(e));
       setTestResult(null);
@@ -1226,8 +1229,10 @@ export function AnimeDubSettings() {
         <p>
           Set the per-show English-dub filter for every Anime show, and edit the
           rule used to recognize dub releases. The rule accepts one term per
-          line: <code>/regex/i</code> or a case-insensitive phrase. A release is
-          a dub when any term matches.
+          line: <code>/regex/i</code> or a case-insensitive phrase. A release
+          must match the rule and prove English audio: an explicit
+          <code>Eng</code>/<code>English</code> label, or a dual-audio label
+          that does not name another language. The test box reports both steps.
         </p>
         {message && <Alert kind="success">{message}</Alert>}
         {error && <Alert kind="danger">{error}</Alert>}
@@ -1287,9 +1292,15 @@ export function AnimeDubSettings() {
             Test
           </Button>
           {testResult !== null && (
-            <Label kind={testResult ? "success" : "warning"}>
-              {testResult ? "Matches" : "Does not match"}
-            </Label>
+            <>
+              <Label kind={testResult.qualifies ? "success" : "warning"}>
+                {testResult.qualifies
+                  ? "Matches and proves English audio"
+                  : testResult.matches
+                    ? "Matches the rule but does not prove English audio"
+                    : "Does not match"}
+              </Label>
+            </>
           )}
         </div>
       </div>

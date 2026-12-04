@@ -190,7 +190,19 @@ languages (French, Spanish, Portuguese, German, Italian, Korean, Chinese and
 Russian); titles naming only English and Japanese still match. Migration 093
 upgrades the seeded default rule with the exclusion lines and leaves a
 customized rule exactly as saved. Invalid regexes are refused before saving,
-and the page includes a test box for a sample release title.
+and the page includes a test box that reports both whether the rule matches and
+whether the release proves English audio.
+
+Matching the rule is necessary but not sufficient. A release must also prove
+English audio: an explicit `Eng`/`English`/`FuniDub` token, or an explicit
+`Dual Audio`/`Dual-Audio`/`[Dual]` label that does not name another language
+(including Japanese). A bare "Dubbed", a Japanese-only release, or a title whose
+only English token is a subtitle label is rejected. This covers the common
+`Dual-Audio` releases that do not spell out `ENG`, while still refusing a dual
+label that says, for example, `Dual Audio Hindi` or `Dual Audio - Japanese`.
+The same proof is rechecked inside the queue/reservation transaction, and a
+strict show's completed file is additionally inspected for an English audio
+track before import.
 
 The Anime page also has **Enable for all anime** and **Disable for all anime**
 actions. They are reviewed, apply to every Anime show, and bump each show's
