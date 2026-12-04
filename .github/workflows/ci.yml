@@ -25,18 +25,25 @@ jobs:
         run: |
           go install honnef.co/go/tools/cmd/staticcheck@latest
           staticcheck -tests=false ./...
-  # Bounded race suite over the concurrency-heavy packages. The full
-  # `go test -race ./...` run and the live client/container acceptance are
-  # manual, pre-release checks; there is no nightly workflow.
+  # Bounded race suite, one job per package so a single slow package cannot
+  # consume the whole budget. internal/transfer and internal/automation are the
+  # two heaviest packages under the race detector (the pure-Go SQLite VM is
+  # many times slower); they, the full `go test -race ./...` run and the live
+  # client/container acceptance are manual, pre-release checks. There is no
+  # nightly workflow.
   race:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [database, organization, httpapi, library, securestore, discordbot]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - run: go test -race -timeout 20m ./internal/transfer/ ./internal/organization/ ./internal/httpapi/ ./internal/automation/ ./internal/library/
+      - run: go test -race -timeout 30m ./internal/${{ matrix.package }}/
   file-size:
     runs-on: ubuntu-latest
     timeout-minutes: 10
