@@ -53,6 +53,7 @@ import {
 import { BulkMonitoring } from "./BulkMonitoring";
 import { BulkProfiles } from "./BulkProfiles";
 import { bulkSearchMessage, useBulkSearch } from "./details/bulkSearch";
+import { useActiveDownloads } from "../useActiveDownloads";
 import "./Library.css";
 
 const sorts = [
@@ -215,6 +216,7 @@ export function Library({ kind }: { kind: "movie" | "series" | "anime" }) {
   const [refreshMessage, setRefreshMessage] = useState("");
   const [refreshError, setRefreshError] = useState("");
   const bulk = useBulkSearch();
+  const activeDownloads = useActiveDownloads();
   const wasCapped = useRef(false);
   useEffect(() => {
     setSelected([]);
@@ -325,6 +327,19 @@ export function Library({ kind }: { kind: "movie" | "series" | "anime" }) {
         ? [{ kind, ids: selected }]
         : [];
   const title = anime ? "Anime" : movies ? "Movies" : "TV Shows";
+  function downloadStatus(item: MediaItem) {
+    const d = activeDownloads.byMovie.get(item.id);
+    if (d && d.state !== "completed" && d.state !== "cancelled") {
+      if (d.state === "downloading") {
+        return `Downloading ${Math.min(
+          100,
+          Math.max(0, Math.round(d.progress * 100)),
+        )}%`;
+      }
+      return d.state.charAt(0).toUpperCase() + d.state.slice(1);
+    }
+    return statusLabel(item);
+  }
   const searchScope = anime ? "anime" : movies ? "movie" : "series";
   const sort = params.get("sort") ?? "title";
   const ready = !resource.loading && !resource.error && !!data;
@@ -745,7 +760,7 @@ export function Library({ kind }: { kind: "movie" | "series" | "anime" }) {
                           </td>
                           <td>
                             <Label kind={statusKind(item)}>
-                              {statusLabel(item)}
+                              {downloadStatus(item)}
                             </Label>
                           </td>
                           <td className="is-actions">
@@ -811,7 +826,7 @@ export function Library({ kind }: { kind: "movie" | "series" | "anime" }) {
                           </div>
                           <div className="lib-overview-meta">
                             <Label kind={statusKind(item)}>
-                              {statusLabel(item)}
+                              {downloadStatus(item)}
                             </Label>
                             {anime && (
                               <Label outline>

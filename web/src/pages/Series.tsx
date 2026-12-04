@@ -17,6 +17,8 @@ import {
   type TVSeries,
   type TVSeason,
   type TVSeasonDetails,
+  type DownloadJob,
+  type DownloadPage,
 } from "../api";
 import { RequestState } from "../components";
 import { Pagination } from "../movieComponents";
@@ -816,6 +818,16 @@ function SeasonEpisodes({
     reloadEpisodes();
   }, [attempt, reloadEpisodes]);
   const locked = pending || !show.monitored || !season.monitored;
+  const downloads = useLiveResource<DownloadPage>("/downloads?page=1", 5000);
+  const downloadByEpisode = new Map<number, DownloadJob>();
+  for (const job of downloads.data?.items ?? []) {
+    if (job.kind !== "series" || job.movie_id !== show.id) continue;
+    for (const target of job.targets ?? []) {
+      if (!downloadByEpisode.has(target.episode_id)) {
+        downloadByEpisode.set(target.episode_id, job);
+      }
+    }
+  }
   function batch(monitored: boolean) {
     void update(
       `/seasons/${season.number}/episodes/monitor`,
@@ -960,6 +972,11 @@ function SeasonEpisodes({
             <tbody>
               {episodes.map((e) => {
                 const upcoming = !!e.air_date && e.air_date > today;
+                const download = downloadByEpisode.get(e.id);
+                const activeDownload =
+                  !!download &&
+                  download.state !== "completed" &&
+                  download.state !== "cancelled";
                 return (
                   <tr key={e.id}>
                     <td className="is-shrink">
@@ -1013,7 +1030,19 @@ function SeasonEpisodes({
                     </td>
                     <td>{e.air_date || "Unknown"}</td>
                     <td>
-                      {e.available ? (
+                      {activeDownload && download ? (
+                        <Label kind="primary">
+                          {download.state === "downloading"
+                            ? `Downloading ${Math.min(
+                                100,
+                                Math.max(
+                                  0,
+                                  Math.round(download.progress * 100),
+                                ),
+                              )}%`
+                            : download.state}
+                        </Label>
+                      ) : e.available ? (
                         <Label kind="success">On disk</Label>
                       ) : upcoming ? (
                         <Label kind="default">Upcoming</Label>

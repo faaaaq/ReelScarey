@@ -55,7 +55,11 @@ function mountLibrary(path: string) {
 }
 
 function lastURL(fetch: ReturnType<typeof vi.fn>) {
-  return String(fetch.mock.calls.at(-1)![0]);
+  const url = fetch.mock.calls
+    .map((call) => String(call[0]))
+    .reverse()
+    .find((entry) => entry.includes("/library?"));
+  return url ?? String(fetch.mock.calls.at(-1)![0]);
 }
 
 afterEach(() => {

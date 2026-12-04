@@ -49,6 +49,7 @@ import {
   profileLabel,
 } from "./details/DetailParts";
 import { useItemDetails } from "./details/useItemDetails";
+import { useActiveDownloads } from "../useActiveDownloads";
 import { ImportExistingFile } from "./details/ImportExistingFile";
 
 export type { Information, LocalDetails } from "./details/useItemDetails";
@@ -69,6 +70,8 @@ function MovieView({ id }: { id: number }) {
   const details = useItemDetails(id);
   const data = details.data;
   const item = data?.item;
+  const activeDownloads = useActiveDownloads();
+  const download = activeDownloads.byMovie.get(id);
   const search = useItemSearch();
   const [importOpen, setImportOpen] = useState(false);
   const [actionsOpen, setActionsOpen] = useState(false);
@@ -228,6 +231,18 @@ function MovieView({ id }: { id: number }) {
                 {data.file_count > 0 ? (
                   <Label kind="success" large>
                     On disk
+                  </Label>
+                ) : download &&
+                  download.state !== "completed" &&
+                  download.state !== "cancelled" ? (
+                  <Label kind="info" large>
+                    {download.state === "downloading"
+                      ? `Downloading ${Math.min(
+                          100,
+                          Math.max(0, Math.round(download.progress * 100)),
+                        )}%`
+                      : download.state.charAt(0).toUpperCase() +
+                        download.state.slice(1)}
                   </Label>
                 ) : data.item.status === "downloading" ? (
                   <Label kind="info" large>

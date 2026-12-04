@@ -58,7 +58,13 @@ describe("catalog browsing", () => {
     const fetch = mock();
     mount("/movies?view=table&query=Saved");
     await screen.findByRole("table", { name: "Movie library" });
-    const request = new URL(fetch.mock.calls.at(-1)![0], "http://local");
+    const request = new URL(
+      fetch.mock.calls
+        .map((call) => String(call[0]))
+        .reverse()
+        .find((url) => url.includes("/library?"))!,
+      "http://local",
+    );
     expect(request.searchParams.get("page")).toBe("all");
     expect(request.searchParams.get("query")).toBe("Saved");
     expect(
