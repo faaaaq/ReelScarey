@@ -1,4 +1,4 @@
-# Release 0.54.89
+# Release 0.54.90
 
 ## Changes
 
@@ -69,7 +69,8 @@
 - Backend, after the frontend build: `go test ./... -count=1` (39 packages),
   `go vet ./...`, `gofmt -l` and `go build ./cmd/reelscarey`.
 - `staticcheck -tests=false ./...` clean.
-- CI run `47420334467` passed on the released tree, including every race shard.
+- CI run `47420334467` passed on the validated tree, including every race shard;
+  run `47426255647` passed with the container build fix.
 - A disposable instance served every app route, rejected traversal and returned
   gzip-compressed assets.
 
@@ -82,6 +83,9 @@
   required race gate covers the fast packages in full and the changed
   concurrency tests in the heavy ones.
 - The Subtitles and YouTube "work in progress" notices are unchanged.
+- The first 0.54.89 image build failed before any tag was pushed: the builder
+  stage did not copy `web/src/App.tsx`, which the HTTP route test reads. 0.54.90
+  ships that file into the builder stage; 0.54.89 was never published.
 
 ## Publication and live deployment
 
