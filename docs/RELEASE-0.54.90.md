@@ -95,9 +95,10 @@ manifest digest for `0.54.90`, `latest` and the release commit tag is
 `sha256:95eeab7d1c04c4bccd974ffd14674824e2f7e6cb596a0c82687132c5b11f6eca`.
 Build provenance was attested.
 
-Live deployment is pending. SSH to `scareypit` (192.168.1.47) timed out from the
-review environment on 2026-12-04, which the contributor guide allows for
-sockets-blocked environments. The pending upgrade is: back up `compose.yml` and
-the configuration/database, change the Compose image to the `0.54.90` tag,
-`docker compose pull`, recreate the service, then verify the reported version
-and readiness.
+Live deployment completed on 2026-12-04 against `scareypit`, which now answers
+at 192.168.10.46. The Compose file was backed up to `compose.yml.bak-0.54.90`
+and the configuration tree to `config-backup-0.54.90`; the image was changed to
+the `0.54.90` tag, pulled and the container recreated. The running image digest
+matches the published manifest above. The container is healthy, startup logged
+version `0.54.90`, and the only warning is the pre-existing IRC source that has
+TLS verification disabled by owner choice.
