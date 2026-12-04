@@ -27,7 +27,7 @@ COPY --from=frontend /src/web/dist ./web/dist
 ARG RUN_GO_TESTS=1
 RUN --mount=type=cache,target=/root/.cache/go-build \
     if [ "$RUN_GO_TESTS" = "1" ]; then go test ./... && go vet ./...; fi
-ARG VERSION=0.54.88
+ARG VERSION=0.54.89
 RUN --mount=type=cache,target=/root/.cache/go-build CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/reelscarey ./cmd/reelscarey
 
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS youtube-tools
