@@ -19,6 +19,7 @@ var animeResolution = regexp.MustCompile(`(?i)^(?:480|576|720|1080|2160)[pi]$`)
 var animeEpisodeWord = regexp.MustCompile(`(?i)^(?:e[0-9]+|ep[0-9]+|episode[0-9]+|s[0-9]+(?:e[0-9]+)?)$`)
 var animeMulti = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(?:complete|batch|pack|season|episodes|movie|film|ova|ona|oad|special|specials|sp|sps|recap|bonus|extra|extras|ncop|nced|pv|op|ed)(?:$|[^a-z0-9])`)
 var animeTechnicalNumber = regexp.MustCompile(`(?i)(?:\b(?:8|10|12)[ ._-]*bit\b|\b(?:aac|ac3|eac3|ddp|flac|opus|dts)[ ._-]*[1-9]\.[0-9](?:ch)?\b|\b[1-9]\.[0-9](?:ch|channels)\b)`)
+var animeCodecLabel = regexp.MustCompile(`(?i)\bh\.?26[45]\b|\bx26[45]\b`)
 
 func wordBefore(text string, index int) bool {
 	if index == 0 {
@@ -125,6 +126,7 @@ func animeLabel(label string, bracketed bool) bool {
 		return true
 	}
 	label = animeTechnicalNumber.ReplaceAllString(label, " technical ")
+	label = animeCodecLabel.ReplaceAllString(label, " technical ")
 	fields := strings.FieldsFunc(label, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
 	for _, field := range fields {
 		if animeNumeric.MatchString(field) || animeEpisodeWord.MatchString(field) {
