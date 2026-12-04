@@ -925,7 +925,7 @@ explicitly documented as breaking before the first stable release.
 | POST | `/api/v1/automation/rss/run` | `{}`; request one feed check, 202 or 409 paused/already requested/running |
 | POST | `/api/v1/automation/run` | `{}`; request one durable run using saved mode, 202 or 409 already requested/running |
 | POST | `/api/v1/automation/search-item` | `{ "media_id": 7, "episode_id"?: 10 }`; scope the next run to one title or episode; 202 |
-| POST | `/api/v1/automation/search-bulk` | `{ "scope": "movie" \| "series" }`; scope the next run to every missing monitored movie or TV episode; 202 |
+| POST | `/api/v1/automation/search-bulk` | `{ "scope": "movie" \| "series" \| "anime" }`; scope the next run to every missing monitored movie, TV episode or Anime title; 202 |
 | GET | `/api/v1/automation/item-results?media_id=7&episode_id=10` | Latest recorded outcome, message, download ID and run for that target |
 | PUT | `/api/v1/library/series/{id}/monitor-all` | `{ "revision" }`; monitor the show and regular episodes airing today or later in the server timezone, plus seasons with such an episode or a future season air_date; past/undated regular episodes are explicitly unmonitored; specials unchanged |
 | POST | `/api/v1/library/monitor-all-episodes` | `{ "category"?: "standard" \| "anime" }`; same future-date rule for every show in scope; `{ "shows": n }` |

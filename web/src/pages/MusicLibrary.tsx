@@ -95,6 +95,9 @@ export function MusicLibrary() {
     useState<MusicLibraryRefreshResult | null>(null);
   const [metadataPending, setMetadataPending] = useState(false);
   const [metadataError, setMetadataError] = useState("");
+  const [searchPending, setSearchPending] = useState(false);
+  const [searchMessage, setSearchMessage] = useState("");
+  const [searchError, setSearchError] = useState("");
 
   const apiParams = new URLSearchParams({ page: String(page) });
   if (query) apiParams.set("query", query);
@@ -199,6 +202,24 @@ export function MusicLibrary() {
       setMetadataError(messageFor(e));
     } finally {
       setMetadataPending(false);
+    }
+  }
+
+  async function searchAllMonitored() {
+    if (searchPending) return;
+    setSearchPending(true);
+    setSearchMessage("");
+    setSearchError("");
+    try {
+      await api("/library/music/schedule/run", {
+        method: "POST",
+        body: "{}",
+      });
+      setSearchMessage("Music search run started.");
+    } catch (e) {
+      setSearchError(messageFor(e));
+    } finally {
+      setSearchPending(false);
     }
   }
 
@@ -343,6 +364,13 @@ export function MusicLibrary() {
           />
           <ToolbarButton
             icon={ListChecks}
+            label="Search All Monitored"
+            title="Run a monitored music search now"
+            disabled={searchPending}
+            onClick={() => void searchAllMonitored()}
+          />
+          <ToolbarButton
+            icon={ListChecks}
             label="Select"
             active={selecting}
             onClick={() => {
@@ -388,6 +416,16 @@ export function MusicLibrary() {
         {metadataError && (
           <Alert kind="danger" title="Metadata refresh failed">
             {metadataError}
+          </Alert>
+        )}
+        {searchMessage && (
+          <Alert kind="success" role="status">
+            {searchMessage}
+          </Alert>
+        )}
+        {searchError && (
+          <Alert kind="danger" role="alert">
+            {searchError}
           </Alert>
         )}
         <PageHeading title="Music">

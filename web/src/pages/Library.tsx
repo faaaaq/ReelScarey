@@ -52,6 +52,7 @@ import {
 } from "../libraryGroups";
 import { BulkMonitoring } from "./BulkMonitoring";
 import { BulkProfiles } from "./BulkProfiles";
+import { bulkSearchMessage, useBulkSearch } from "./details/bulkSearch";
 import "./Library.css";
 
 const sorts = [
@@ -213,6 +214,7 @@ export function Library({ kind }: { kind: "movie" | "series" | "anime" }) {
   const [refreshing, setRefreshing] = useState(false);
   const [refreshMessage, setRefreshMessage] = useState("");
   const [refreshError, setRefreshError] = useState("");
+  const bulk = useBulkSearch();
   const wasCapped = useRef(false);
   useEffect(() => {
     setSelected([]);
@@ -323,6 +325,7 @@ export function Library({ kind }: { kind: "movie" | "series" | "anime" }) {
         ? [{ kind, ids: selected }]
         : [];
   const title = anime ? "Anime" : movies ? "Movies" : "TV Shows";
+  const searchScope = anime ? "anime" : movies ? "movie" : "series";
   const sort = params.get("sort") ?? "title";
   const ready = !resource.loading && !resource.error && !!data;
   const items = data?.items ?? [];
@@ -385,6 +388,21 @@ export function Library({ kind }: { kind: "movie" | "series" | "anime" }) {
             spinning={refreshing}
             disabled={refreshing}
             onClick={() => void refreshLibraryMetadata()}
+          />
+          <ToolbarButton
+            icon={ListChecks}
+            label="Search All Monitored"
+            title="Search every missing monitored title in this library"
+            spinning={bulk.state.status === "running"}
+            disabled={bulk.state.status === "running"}
+            onClick={() =>
+              void bulk.run(() =>
+                api("/automation/search-bulk", {
+                  method: "POST",
+                  body: JSON.stringify({ scope: searchScope }),
+                }),
+              )
+            }
           />
           <ToolbarSeparator />
           <ToolbarButton
@@ -569,6 +587,29 @@ export function Library({ kind }: { kind: "movie" | "series" | "anime" }) {
         {monitoringMessage && (
           <Alert kind="success" role="status">
             {monitoringMessage}
+          </Alert>
+        )}
+        {bulk.state.status !== "idle" && (
+          <Alert
+            kind={
+              bulk.state.status === "error"
+                ? "danger"
+                : bulk.state.status === "running"
+                  ? "info"
+                  : "success"
+            }
+            role="status"
+          >
+            <p>{bulkSearchMessage(bulk.state)}</p>
+            <div className="rs-row">
+              <button
+                type="button"
+                className="rs-link-button rs-small"
+                onClick={bulk.reset}
+              >
+                Dismiss
+              </button>
+            </div>
           </Alert>
         )}
 

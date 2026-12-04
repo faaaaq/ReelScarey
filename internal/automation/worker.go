@@ -142,6 +142,8 @@ func (s *Service) targets(ctx context.Context, cursor string, limit int, focusMe
 		filter += " AND episode_id IS NULL"
 	case "series":
 		filter += " AND episode_id IS NOT NULL"
+	case "anime":
+		filter += " AND category='anime'"
 	case "":
 	default:
 		return nil, problemInvalidScope
@@ -223,6 +225,8 @@ func (s *Service) focusRemaining(ctx context.Context, cursor, focusMedia, focusE
 		filter += ` AND episode_id IS NULL`
 	case "series":
 		filter += ` AND episode_id IS NOT NULL`
+	case "anime":
+		filter += ` AND category='anime'`
 	case "":
 	default:
 		return 0, problemInvalidScope

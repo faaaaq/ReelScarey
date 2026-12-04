@@ -51,7 +51,7 @@ func invalid(message string) error { return &Error{"invalid_automation", message
 var ErrLease = errors.New("search lease was lost or its settings changed")
 
 // problemInvalidScope rejects an unsupported bulk-search scope.
-var problemInvalidScope = &Error{"invalid_automation", "Choose the movie or TV episode scope."}
+var problemInvalidScope = &Error{"invalid_automation", "Choose the movie, TV episode, or Anime scope."}
 
 type Schedule struct {
 	Enabled          bool   `json:"enabled"`
@@ -199,7 +199,7 @@ func (s *Service) RequestItem(ctx context.Context, mediaID int64, episodeID *int
 // TV episode. It backs the Calendar's one-click searches; the run follows the
 // saved mode exactly like any other scheduled run.
 func (s *Service) RequestBulk(ctx context.Context, kind string) error {
-	if kind != "movie" && kind != "series" {
+	if kind != "movie" && kind != "series" && kind != "anime" {
 		return problemInvalidScope
 	}
 	if _, e := s.db.ExecContext(ctx, `UPDATE search_schedule SET requested=1,focus_media='',focus_episode='',focus_season=0,focus_kind=?,cursor='',next_run=0 WHERE id=1`, kind); e != nil {
