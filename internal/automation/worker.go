@@ -643,52 +643,62 @@ func (s *Service) process(ctx context.Context, c claim) (string, string, error) 
 		}
 		outcome, message := "no_match", "No release satisfies the profile and exact identity rules."
 		var downloadID *string
-		var best *quality.Decision
-		for i := range decisions {
-			if decisions[i].Eligible && (current == 0 || decisions[i].Quality > current) {
-				best = &decisions[i]
-				break
+		for idx := range decisions {
+			if !decisions[idx].Eligible || !(current == 0 || decisions[idx].Quality > current) {
+				continue
 			}
-		}
-		if best != nil {
+			best := &decisions[idx]
 			outcome = "match"
 			message = "Matching release found. Open release search to review a fresh selection."
 			if current > 0 {
 				outcome = "upgrade_available"
 				message = "A higher resolution is available. Your existing version is preserved. Choose its file explicitly to review a replacement."
-			} else if c.Mode == "download" {
-				if e = s.fence(ctx, c); e != nil {
-					return "", "", e
-				}
-				var job transfer.Job
-				var created bool
-				var qe error
-				if t.MovieVersion != "" {
-					job, created, qe = s.workflow.QueueAutomaticVersion(ctx, best.ID, t.MovieVersion, s.guard(c, t, p))
-				} else {
-					job, created, qe = s.workflow.QueueAutomaticAfter(ctx, best.ID, p.GrabDelay(), s.guard(c, t, p))
-				}
-				if errors.Is(qe, ErrLease) {
-					return "", "", qe
-				}
-				if qe != nil {
-					var typed *transfer.Error
-					if errors.As(qe, &typed) && !typed.Temporary {
+				break
+			}
+			if c.Mode != "download" {
+				break
+			}
+			if e = s.fence(ctx, c); e != nil {
+				return "", "", e
+			}
+			var job transfer.Job
+			var created bool
+			var qe error
+			if t.MovieVersion != "" {
+				job, created, qe = s.workflow.QueueAutomaticVersion(ctx, best.ID, t.MovieVersion, s.guard(c, t, p))
+			} else {
+				job, created, qe = s.workflow.QueueAutomaticAfter(ctx, best.ID, p.GrabDelay(), s.guard(c, t, p))
+			}
+			if errors.Is(qe, ErrLease) {
+				return "", "", qe
+			}
+			if qe != nil {
+				var typed *transfer.Error
+				if errors.As(qe, &typed) && !typed.Temporary {
+					// A release that fails the Anime English-dub gate does not
+					// stop the pass: try the next eligible candidate instead of
+					// leaving the episode unmatched.
+					if typed.Code == "anime_dub_changed" || typed.Code == "anime_dub_rule_invalid" {
 						outcome = "needs_attention"
 						message = typed.Message
-					} else {
-						return "", "", qe
+						continue
 					}
+					outcome = "needs_attention"
+					message = typed.Message
+					break
 				} else {
-					downloadID = &job.ID
-					if created {
-						outcome = "queued"
-						message = "Download queued. Review TV episode files in Activity before importing."
-					} else {
-						outcome = "already_tracked"
-						message = "This release already has a download record. Review its state in Activity."
-					}
+					return "", "", qe
 				}
+			} else {
+				downloadID = &job.ID
+				if created {
+					outcome = "queued"
+					message = "Download queued. Review TV episode files in Activity before importing."
+				} else {
+					outcome = "already_tracked"
+					message = "This release already has a download record. Review its state in Activity."
+				}
+				break
 			}
 		}
 		if len(decisions) > 10 {
