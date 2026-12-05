@@ -312,7 +312,9 @@ function Naming({ config, saved }: { config: Config; saved: () => void }) {
             )}
             <p className="rs-form-help">
               {library.content === "mixed"
-                ? "Movies and TV Shows subfolders keep the two content types separate for your media server."
+                ? library.key === "anime"
+                  ? "Anime movies and shows each get their own folder directly in the Anime folder."
+                  : "Movies and TV Shows subfolders keep the two content types separate for your media server."
                 : "Each title gets its own folder."}
             </p>
             <label>

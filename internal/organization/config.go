@@ -422,8 +422,14 @@ func (s *Service) capture(ctx context.Context, q query, id int64, target string)
 	}
 	return Snapshot{Library: l, Content: m, AssignmentRevision: a.Revision, ConfigRevision: c.Revision, LegacyEpisodeNaming: naming}, nil
 }
+
+// leaf is the collection-relative folder that holds one kind's titles. The
+// built-in Anime library organizes movies and shows directly below its own
+// folder, so alternate-order titles and films share one flat catalog. Other
+// mixed collections keep separate Movies and TV Shows leaves for media servers
+// that configure each content path independently.
 func leaf(l Library, kind string) string {
-	if l.Content == "mixed" {
+	if l.Content == "mixed" && l.Key != "anime" {
 		if kind == "movie" {
 			return path.Join(l.Folder, "Movies")
 		}
@@ -431,6 +437,10 @@ func leaf(l Library, kind string) string {
 	}
 	return l.Folder
 }
+
+// Directory reports the folder a title of this kind is organized below. Anime
+// movies and shows both use the Anime folder itself; existing registrations
+// keep the paths saved when they were registered.
 func Directory(l Library, kind string) string { return leaf(l, kind) }
 func invalidTemplate() error {
 	return problem("invalid_template", fmt.Sprint("Use safe relative templates and supported tokens; filenames keep their original extension."))

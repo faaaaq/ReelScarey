@@ -504,7 +504,7 @@ func runRealQBittorrent(t *testing.T, tv bool, providerOrder ...bool) {
 				t.Fatal("cross-season pack did not register three distinct files", details, e)
 			}
 			for _, file := range details.Files {
-				if file.Probe.Width != 128 || file.Probe.Height != 96 || file.Probe.Codec == "" || !strings.Contains(file.Path, filepath.Join("Anime", "TV Shows")) {
+				if file.Probe.Width != 128 || file.Probe.Height != 96 || file.Probe.Codec == "" || !strings.HasPrefix(file.Path, "Anime/") || strings.Contains(file.Path, "TV Shows") {
 					t.Fatal("pack import lacked real FFprobe or Anime organization", file)
 				}
 			}

@@ -15,7 +15,9 @@ movie naming template must provide a separate title directory for this option.
 Mount the existing library inside `REELSCAREY_MEDIA_DIR`, then set the movie and
 TV folder names in Settings. **Library roots** in Settings  Media Management
 lists the read-only discovery folders for Movies, TV Shows, Anime and Music.
-Video collections default to their existing organization folder; Music defaults
+Video collections default to their existing organization folder; the Anime
+library scans its own flat folder for both anime movies and shows, while other
+mixed collections expose separate Movies and TV Shows leaves. Music defaults
 to the exact `Music` folder below the media root, or an existing lowercase
 `music` folder when that is the only match. A missing default is shown as
 unavailable instead of being guessed. Add extra roots to scan several library
@@ -30,6 +32,8 @@ folders or the downloads root by copying/moving files is outside this milestone.
 
 Choose Movies, TV Shows, or Anime under **Look for**, choose **All configured
 roots** or one folder under **Folder**, and click **Scan and match library**.
+Anime scans the flat Anime folder for both movies and shows; files registered
+there keep their existing paths.
 Automatic matching is checked by default; uncheck it for discovery and manual
 review only. Nothing runs automatically on first visit. Discovery reads names,
 size, modification time and stable file identity, without hashing/probing every

@@ -127,12 +127,11 @@ func (s *Service) existingRoot(ctx context.Context, scan *LibraryScan) (*os.Root
 }
 
 // DiscoveryFolder is shared by scan creation and the advertised import roots.
+// The built-in Anime library scans its own folder for movies and shows alike;
+// other mixed collections discover the separate Movies and TV Shows leaves.
 func DiscoveryFolder(l organization.Library, kind string) string {
 	if l.Key == "anime" {
-		if kind == "series" {
-			return l.Folder
-		}
-		return ""
+		return l.Folder
 	}
 	if l.Content == kind {
 		return l.Folder

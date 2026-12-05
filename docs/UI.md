@@ -297,7 +297,8 @@ The cast list on a movie or show keeps the existing TMDb person link and adds an
 (movies and TV) and excludes the title currently open. Each role has the normal
 add controls: **Add unmonitored/Add monitored** for movies and the TV monitoring
 dropdown for shows. Movies go to Movies, TV shows to TV Shows, and Japanese
-animation (TMDb animation genre plus Japanese language/country) goes to Anime.
-Titles already saved are marked **In library**. The list is read-only until an
+animation (TMDb animation genre plus Japanese language/country) goes to Anime,
+where movies and shows share the flat Anime folder. Titles already saved are
+marked **In library**. The list is read-only until an
 add button is used; opening it does not change monitoring or queue downloads.
 

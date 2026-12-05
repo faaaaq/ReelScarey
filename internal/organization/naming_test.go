@@ -32,6 +32,54 @@ func TestMediaServerPresetsCarryDistinctCanonicalProviderTags(t *testing.T) {
 	}
 }
 
+// The built-in Anime library keeps one flat catalog for movies and shows, while
+// other mixed collections keep the Movies and TV Shows leaves media servers
+// expect. Existing Anime registrations keep whatever path they were saved with.
+func TestAnimeLibraryOrganizesFlatWhileMixedCollectionsKeepContentLeaves(t *testing.T) {
+	f := newReviewFixture(t)
+	ctx := context.Background()
+	year := 2026
+	c, err := f.s.Get(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	anime := -1
+	for n := range c.Libraries {
+		if c.Libraries[n].Key == "anime" {
+			anime = n
+		}
+	}
+	if anime < 0 {
+		t.Fatal("built-in Anime library missing")
+	}
+	c.Libraries[anime].Preset = "emby"
+	c.Libraries = append(c.Libraries, Library{Key: "family", Name: "Family", Folder: "Family", Content: "mixed", Preset: "emby"})
+	if c, err = f.s.Update(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	family := len(c.Libraries) - 1
+	episodes := []Episode{{ID: 1, Season: 1, Number: 1, Title: "Pilot"}}
+	for _, tc := range []struct {
+		name     string
+		library  Library
+		content  Content
+		episodes []Episode
+		want     string
+	}{
+		{"anime episode", c.Libraries[anime], Content{Kind: "series", Category: "anime", Title: "Show", Year: &year, TMDbID: 123}, episodes, "Anime/Show (2026) [tmdbid=123]/Season 01/Show - S01E01 - Pilot.mkv"},
+		{"anime movie", c.Libraries[anime], Content{Kind: "movie", Category: "anime", Title: "Film", Year: &year, TMDbID: 456}, nil, "Anime/Film (2026) [tmdbid=456]/Film (2026) [tmdbid=456].mkv"},
+		{"mixed episode", c.Libraries[family], Content{Kind: "series", Title: "Show", Year: &year, TMDbID: 123}, episodes, "Family/TV Shows/Show (2026) [tmdbid=123]/Season 01/Show - S01E01 - Pilot.mkv"},
+		{"mixed movie", c.Libraries[family], Content{Kind: "movie", Title: "Film", Year: &year, TMDbID: 456}, nil, "Family/Movies/Film (2026) [tmdbid=456]/Film (2026) [tmdbid=456].mkv"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, e := Destination(Snapshot{Library: tc.library, Content: tc.content}, tc.episodes, "owned.mkv")
+			if e != nil || got != tc.want {
+				t.Fatal("unexpected destination", got, e)
+			}
+		})
+	}
+}
+
 func TestOrganizationCopyFallbackPublishesBeforeRemovingOldLibraryPath(t *testing.T) {
 	f := newReviewFixture(t)
 	ctx := context.Background()

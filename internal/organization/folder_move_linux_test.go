@@ -139,7 +139,7 @@ func TestFolderMoveRejectsChangesAndDestinationConflict(t *testing.T) {
 	if _, err = f.s.Apply(ctx, p.ID); err == nil {
 		t.Fatal("changed inventory accepted")
 	}
-	if err = os.MkdirAll(filepath.Join(f.cfg.MediaDir, "Anime", "Movies", "Film"), 0700); err != nil {
+	if err = os.MkdirAll(filepath.Join(f.cfg.MediaDir, "Anime", "Film"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = f.s.PreviewFolder(ctx, 1, "anime"); err == nil {

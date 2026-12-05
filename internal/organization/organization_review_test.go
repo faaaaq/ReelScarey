@@ -198,7 +198,7 @@ func TestReviewAbsoluteTemplatesRequireExplicitConsecutiveCanonicalMappings(t *t
 		}
 	}
 	got, err := Destination(snapshot, []Episode{{ID: 1, Season: 1, Number: 1, Absolute: abs(25)}, {ID: 2, Season: 1, Number: 2, Absolute: abs(26)}}, "original.MKV")
-	if err != nil || got != "Anime/TV Shows/Review show/Review show - 025-026.mkv" {
+	if err != nil || got != "Anime/Review show/Review show - 025-026.mkv" {
 		t.Fatal("explicit anime range not retained", got, err)
 	}
 }

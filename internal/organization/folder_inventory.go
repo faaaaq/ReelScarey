@@ -25,6 +25,23 @@ type folderDirectory struct {
 	Identity string `json:"identity"`
 }
 
+// titlePrefixes lists the collection-relative prefixes one title may sit below.
+// The built-in Anime library writes movies and shows directly below its folder,
+// but registrations made before that flat layout still live under the former
+// Movies and TV Shows leaves. Both are recognized; the deepest match wins so an
+// old nested registration is still reviewed as its own title instead of the
+// whole former leaf.
+func titlePrefixes(library Library, kind string) []string {
+	if library.Content != "mixed" && library.Content != kind {
+		return nil
+	}
+	prefixes := []string{leaf(library, kind) + "/"}
+	if library.Key == "anime" {
+		prefixes = append(prefixes, path.Join(library.Folder, "Movies")+"/", path.Join(library.Folder, "TV Shows")+"/")
+	}
+	return prefixes
+}
+
 // titleFolder identifies a single title directory below one configured
 // collection's content leaf. It never interprets a collection root itself as
 // a title folder, and refuses titles whose registered files span directories.
@@ -35,24 +52,30 @@ func titleFolder(c Config, kind string, files []string) (string, error) {
 	folder := ""
 	for _, name := range files {
 		found := ""
+		depth := 0
 		for _, library := range c.Libraries {
-			if library.Content != "mixed" && library.Content != kind {
-				continue
+			for _, prefix := range titlePrefixes(library, kind) {
+				if !strings.HasPrefix(name, prefix) {
+					continue
+				}
+				parts := strings.Split(strings.TrimPrefix(name, prefix), "/")
+				if len(parts) < 2 || parts[0] == "" {
+					continue
+				}
+				candidate := path.Join(strings.TrimSuffix(prefix, "/"), parts[0])
+				if len(prefix) < depth {
+					// A deeper prefix already named this title; the shorter
+					// one only covers its parent.
+					continue
+				}
+				if len(prefix) > depth {
+					found, depth = candidate, len(prefix)
+					continue
+				}
+				if found != "" && found != candidate {
+					return "", problem("unsafe_path", "The title folder is ambiguous.")
+				}
 			}
-			prefix := leaf(library, kind) + "/"
-			if !strings.HasPrefix(name, prefix) {
-				continue
-			}
-			rest := strings.TrimPrefix(name, prefix)
-			parts := strings.Split(rest, "/")
-			if len(parts) < 2 || parts[0] == "" {
-				continue
-			}
-			candidate := path.Join(strings.TrimSuffix(prefix, "/"), parts[0])
-			if found != "" && found != candidate {
-				return "", problem("unsafe_path", "The title folder is ambiguous.")
-			}
-			found = candidate
 		}
 		if found == "" || !validRelative(found) || folder != "" && folder != found {
 			return "", problem("invalid_selection", "Registered files must share one title folder inside a configured collection.")

@@ -310,7 +310,7 @@ func TestRealAnimeAutomaticDownloadAndReviewedImport(t *testing.T) {
 	if err = db.QueryRow(`SELECT COUNT(*) FROM media_files WHERE download_id=?`, job.ID).Scan(&fileCount); err != nil || fileCount != 1 {
 		t.Fatal("wrong imported Anime file count", fileCount, err)
 	}
-	if err = db.QueryRow(`SELECT f.relative_path,f.probe_json,ef.episode_id FROM media_files f JOIN episode_files ef ON ef.media_file_id=f.id WHERE f.download_id=?`, job.ID).Scan(&relative, &probeJSON, &actualEpisode); err != nil || actualEpisode != episodeID || !strings.HasPrefix(relative, "Anime/TV Shows/") || !strings.Contains(relative, "S02E01") {
+	if err = db.QueryRow(`SELECT f.relative_path,f.probe_json,ef.episode_id FROM media_files f JOIN episode_files ef ON ef.media_file_id=f.id WHERE f.download_id=?`, job.ID).Scan(&relative, &probeJSON, &actualEpisode); err != nil || actualEpisode != episodeID || !strings.HasPrefix(relative, "Anime/") || strings.Contains(relative, "TV Shows") || !strings.Contains(relative, "S02E01") {
 		t.Fatal("canonical episode or Anime destination changed", relative, actualEpisode, err)
 	}
 	var probe transfer.Probe
@@ -674,7 +674,7 @@ func TestRealAnimeMappedAutomaticPackDownloadAndReviewedImport(t *testing.T) {
 		if err = db.QueryRow(`SELECT f.relative_path,f.probe_json FROM media_files f JOIN episode_files ef ON ef.media_file_id=f.id WHERE f.download_id=? AND ef.episode_id=?`, job.ID, id).Scan(&relative, &raw); err != nil {
 			t.Fatal(err)
 		}
-		if !strings.HasPrefix(relative, "Anime/TV Shows/") || !strings.Contains(relative, fmt.Sprintf("S%02dE01", n)) {
+		if !strings.HasPrefix(relative, "Anime/") || strings.Contains(relative, "TV Shows") || !strings.Contains(relative, fmt.Sprintf("S%02dE01", n)) {
 			t.Fatal("mapped canonical organization wrong", relative, n)
 		}
 		var probe transfer.Probe

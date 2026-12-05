@@ -133,7 +133,7 @@ func TestQueuedAnimeAbsoluteAliasesAndCustomNamingStayImmutable(t *testing.T) {
 		}
 		paths = append(paths, name)
 	}
-	if len(paths) != 2 || !strings.Contains(paths[0], "025-026") || !strings.Contains(paths[1], "027") || !strings.HasPrefix(paths[0], "Anime/TV Shows/") {
+	if len(paths) != 2 || !strings.Contains(paths[0], "025-026") || !strings.Contains(paths[1], "027") || !strings.HasPrefix(paths[0], "Anime/") {
 		t.Fatal("queued aliases/templates changed after review", paths)
 	}
 }

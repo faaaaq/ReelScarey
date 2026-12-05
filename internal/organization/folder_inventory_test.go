@@ -133,6 +133,19 @@ func TestTitleFolderStaysBelowCollectionAndRequiresOneFolder(t *testing.T) {
 	}
 }
 
+func TestTitleFolderRecognizesFlatAnimeTitlesAndLegacyNestedPaths(t *testing.T) {
+	c := Config{Libraries: defaults("Movies", "TV Shows")}
+	for _, tc := range []struct{ name, want string }{
+		{"Anime/Show (2020) [tmdb-1]/Season 01/ep.mkv", "Anime/Show (2020) [tmdb-1]"},
+		{"Anime/TV Shows/Legacy Show/Season 01/ep.mkv", "Anime/TV Shows/Legacy Show"},
+	} {
+		got, err := titleFolder(c, "series", []string{tc.name})
+		if err != nil || got != tc.want {
+			t.Fatalf("unexpected title folder %q for %q: %v", got, tc.name, err)
+		}
+	}
+}
+
 func TestFolderInventoryDetectsChangedContentAndDirectoryIdentity(t *testing.T) {
 	f := newReviewFixture(t)
 	f.movie(t, 1, "Movies/Film/film.mkv", []byte("video"))

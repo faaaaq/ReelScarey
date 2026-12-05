@@ -41,9 +41,13 @@ different main root requires an offline, complete media-tree migration and
 deployment change; the UI does not pretend that editing a path moves files.
 
 Defaults preserve existing Movies/TV folder preferences and current naming.
-Anime defaults to Anime/Movies and Anime/TV Shows. Mixed collections such as
-Family or Kids also separate Movies and TV Shows leaves, so a media server can
-use each content path independently. Up to 20 collections have stable keys,
+Anime imports land directly in the Anime folder: movies and shows share one flat
+catalog, so alternate-order shows and anime films are siblings below `Anime`.
+Custom mixed collections such as Family or Kids still separate `Movies` and
+`TV Shows` leaves, so a media server can use each content path independently.
+Existing registrations keep the paths saved when they were registered, and the
+former `Anime/Movies` and `Anime/TV Shows` layouts are still recognized for
+review and inventory. Up to 20 collections have stable keys,
 display names, non-overlapping relative folders, compatible content types and
 independent naming rules. Removing an assigned collection is refused.
 
