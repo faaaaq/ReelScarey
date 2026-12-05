@@ -203,12 +203,18 @@ function SeriesView({ initial }: { initial: TVSeries }) {
     0,
   );
   const anime = show.category === "anime";
+  // The route table names every /series/:id page "TV Shows"; an Anime show
+  // belongs to its own library, so the toolbar names the real section.
+  const crumbs = [
+    { label: anime ? "Anime" : "TV Shows", to: anime ? "/anime" : "/series" },
+    { label: show.title },
+  ];
   const data = details.data;
   const itemSearch = useItemSearch();
   const bulk = useBulkSearch();
   return (
     <>
-      <PageToolbar>
+      <PageToolbar crumbs={crumbs}>
         <ToolbarSection>
           <ToolbarButton
             icon={RefreshCw}
@@ -267,7 +273,8 @@ function SeriesView({ initial }: { initial: TVSeries }) {
             kind={
               bulk.state.status === "error"
                 ? "danger"
-                : bulk.state.status === "running"
+                : bulk.state.status === "running" ||
+                    (bulk.state.status === "done" && bulk.state.continues)
                   ? "info"
                   : "success"
             }

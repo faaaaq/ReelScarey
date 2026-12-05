@@ -414,11 +414,13 @@ export function Library({ kind }: { kind: "movie" | "series" | "anime" }) {
             spinning={bulk.state.status === "running"}
             disabled={bulk.state.status === "running"}
             onClick={() =>
-              void bulk.run(() =>
-                api("/automation/search-bulk", {
-                  method: "POST",
-                  body: JSON.stringify({ scope: searchScope }),
-                }),
+              void bulk.run(
+                () =>
+                  api("/automation/search-bulk", {
+                    method: "POST",
+                    body: JSON.stringify({ scope: searchScope }),
+                  }),
+                searchScope,
               )
             }
           />
@@ -612,7 +614,8 @@ export function Library({ kind }: { kind: "movie" | "series" | "anime" }) {
             kind={
               bulk.state.status === "error"
                 ? "danger"
-                : bulk.state.status === "running"
+                : bulk.state.status === "running" ||
+                    (bulk.state.status === "done" && bulk.state.continues)
                   ? "info"
                   : "success"
             }

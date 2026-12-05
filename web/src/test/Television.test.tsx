@@ -668,4 +668,35 @@ describe("TV catalog and monitoring", () => {
       '{"selection":"video_files","ids":[31,32],"mode":"delete"}',
     );
   });
+
+  it("names the Anime library in the breadcrumb of an anime show", async () => {
+    setup((url) => {
+      if (url.endsWith("/library/series/7"))
+        return Response.json({ ...show, category: "anime" });
+    });
+    mount("/series/7");
+    await screen.findByRole("heading", { name: "Test TV series" });
+    const trail = screen.getByRole("navigation", { name: "Breadcrumb" });
+    const section = within(trail).getByRole("link", {
+      name: "Anime section",
+    });
+    expect(section).toHaveTextContent("Anime");
+    expect(section).toHaveAttribute("href", "/anime");
+    expect(within(trail).getByText("Test TV series")).toBeVisible();
+  });
+
+  it("keeps a standard show in the TV Shows breadcrumb", async () => {
+    setup((url) => {
+      if (url.endsWith("/library/series/7")) return Response.json(show);
+    });
+    mount("/series/7");
+    await screen.findByRole("heading", { name: "Test TV series" });
+    const trail = screen.getByRole("navigation", { name: "Breadcrumb" });
+    const section = within(trail).getByRole("link", {
+      name: "TV Shows section",
+    });
+    expect(section).toHaveTextContent("TV Shows");
+    expect(section).toHaveAttribute("href", "/series");
+    expect(within(trail).getByText("Test TV series")).toBeVisible();
+  });
 });

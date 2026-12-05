@@ -455,7 +455,13 @@ export function Planning({ calendar = false }: { calendar?: boolean }) {
         {calendar &&
           (bulk.state.status === "done" || bulk.state.status === "error") && (
             <Alert
-              kind={bulk.state.status === "error" ? "danger" : "success"}
+              kind={
+                bulk.state.status === "error"
+                  ? "danger"
+                  : bulk.state.status === "done" && bulk.state.continues
+                    ? "info"
+                    : "success"
+              }
               role="status"
             >
               <p>{bulkSearchMessage(bulk.state)}</p>
@@ -748,11 +754,13 @@ export function Planning({ calendar = false }: { calendar?: boolean }) {
                 onClick={() => {
                   const target = scope;
                   setScope(null);
-                  void bulk.run(() =>
-                    api("/automation/search-bulk", {
-                      method: "POST",
-                      body: JSON.stringify({ scope: target }),
-                    }),
+                  void bulk.run(
+                    () =>
+                      api("/automation/search-bulk", {
+                        method: "POST",
+                        body: JSON.stringify({ scope: target }),
+                      }),
+                    target,
                   );
                 }}
               >

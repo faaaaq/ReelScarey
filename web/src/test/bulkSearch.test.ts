@@ -6,12 +6,12 @@ function done(overrides: {
   checked: number;
   matched: number;
   queued: number;
-  interrupted?: boolean;
+  continues?: boolean;
 }) {
   return {
     status: "done" as const,
     message: "",
-    interrupted: false,
+    continues: false,
     ...overrides,
   };
 }
@@ -54,7 +54,7 @@ describe("bulk search result messages", () => {
     ).toBe("Searched 2 items; no matching releases were found.");
   });
 
-  it("explains an empty run and flags an interruption", () => {
+  it("explains an empty run", () => {
     expect(
       bulkSearchMessage({
         status: "done",
@@ -62,20 +62,38 @@ describe("bulk search result messages", () => {
         checked: 0,
         queued: 0,
         matched: 0,
-        interrupted: false,
+        continues: false,
         message: "Waiting for an enabled indexer.",
       }),
     ).toContain("No items needed a search.");
+  });
+
+  it("says the server keeps searching instead of calling the run interrupted", () => {
+    const message = bulkSearchMessage(
+      done({
+        mode: "download",
+        checked: 40,
+        matched: 5,
+        queued: 5,
+        continues: true,
+      }),
+    );
+    expect(message).toBe(
+      "Still searching in the background; 40 items checked, 5 downloads queued so far.",
+    );
+    expect(message).not.toContain("interrupted");
     expect(
       bulkSearchMessage(
         done({
           mode: "download",
-          checked: 2,
+          checked: 1,
           matched: 1,
           queued: 1,
-          interrupted: true,
+          continues: true,
         }),
       ),
-    ).toContain("The run was interrupted");
+    ).toBe(
+      "Still searching in the background; 1 item checked, 1 download queued so far.",
+    );
   });
 });
