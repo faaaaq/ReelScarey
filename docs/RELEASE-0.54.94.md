@@ -38,4 +38,21 @@
 
 ## Publication and live deployment
 
-Recorded after publication.
+Docker publication run `47473989546` passed: the verify gate, the amd64 and
+arm64 builds and the manifest job all succeeded. The verified
+multi-architecture manifest digest for `0.54.94`, `latest` and the release
+commit tag (`sha-72e9ccc`) is
+`sha256:9200521e45fcd9fb868e2ddbfa3be2abaca017d8b023035b5ed53f3cb4a120a8`.
+Build provenance was attested. Branch CI run `47471639001` passed on the code
+commit `1e483a6` before the release commit was pushed, and the incidental
+`sha-1e483a6` image build run `47471638952` completed first so no two publish
+jobs ran concurrently.
+
+Live deployment completed on 2026-12-05 against `scareypit`. The Compose file
+was backed up to `compose.yml.bak-0.54.94` and the configuration tree to
+`config-backup-0.54.94` (database, secrets key and state); the image was
+changed to the `0.54.94` tag, pulled and the container recreated. The running
+image digest matches the published manifest above, startup logged version
+`0.54.94` and the container reports healthy.
+
+
