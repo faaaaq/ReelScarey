@@ -204,6 +204,83 @@ func TestRSSDeferralRecordsStaleOutcomeWhenEpisodeVanishes(t *testing.T) {
 	}
 }
 
+// A registered episode file the reconciler marked missing no longer blocks the
+// wake: the deferral still grabs the release for the exact episode. A
+// registration that is present again between deferral and wake stays replaced.
+func TestRSSDeferralGrabsWhenRegisteredEpisodeFileIsMissing(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	sunday := time.Date(2026, 11, 15, 20, 0, 0, 0, time.Local)
+	monday := time.Date(2026, 11, 16, 0, 1, 0, 0, time.Local)
+	f.s.now = func() time.Time { return sunday }
+	deferTestLibrary(t, f, "2026-11-16")
+	f.i.recent = []transfer.Candidate{feedItem(deferTestTitle, 5)}
+	if _, e := f.s.ProcessRSS(ctx); e != nil {
+		t.Fatal(e)
+	}
+	var deferred int
+	if e := f.db.QueryRow(`SELECT COUNT(*) FROM rss_deferrals`).Scan(&deferred); e != nil || deferred != 1 {
+		t.Fatalf("expected one deferral: %d (%v)", deferred, e)
+	}
+	if _, e := f.db.Exec(`INSERT INTO media_files(series_id,relative_path,size_bytes,sha256,probe_json,imported_at,origin,missing_at) VALUES(5,'Shows/gone.mkv',10,'gone','{"width":1920,"height":1080}',1,'existing',unixepoch())`); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := f.db.Exec(`INSERT INTO episode_files(episode_id,media_file_id) SELECT 1,id FROM media_files`); e != nil {
+		t.Fatal(e)
+	}
+	f.s.now = func() time.Time { return monday }
+	if _, e := f.s.ProcessRSSDeferrals(ctx); e != nil {
+		t.Fatal(e)
+	}
+	var state, outcome, message string
+	if e := f.db.QueryRow(`SELECT state,outcome,message FROM rss_deferrals`).Scan(&state, &outcome, &message); e != nil {
+		t.Fatal(e)
+	}
+	if state != "queued" || outcome != "queued" {
+		t.Fatalf("a missing registration must not block the deferral wake: %s/%s/%s", state, outcome, message)
+	}
+	var downloads int
+	if e := f.db.QueryRow(`SELECT COUNT(*) FROM downloads`).Scan(&downloads); e != nil || downloads != 1 {
+		t.Fatalf("the missing-registered episode was not grabbed: %d (%v)", downloads, e)
+	}
+}
+
+// A registration whose file is present again keeps the deferral honest: the
+// wake resolves the release as stale instead of replacing the episode.
+func TestRSSDeferralStaysStaleWhenRegisteredEpisodeFileReturns(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	sunday := time.Date(2026, 11, 15, 20, 0, 0, 0, time.Local)
+	monday := time.Date(2026, 11, 16, 0, 1, 0, 0, time.Local)
+	f.s.now = func() time.Time { return sunday }
+	deferTestLibrary(t, f, "2026-11-16")
+	f.i.recent = []transfer.Candidate{feedItem(deferTestTitle, 5)}
+	if _, e := f.s.ProcessRSS(ctx); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := f.db.Exec(`INSERT INTO media_files(series_id,relative_path,size_bytes,sha256,probe_json,imported_at,origin) VALUES(5,'Shows/back.mkv',10,'back','{"width":1920,"height":1080}',1,'existing')`); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := f.db.Exec(`INSERT INTO episode_files(episode_id,media_file_id) SELECT 1,id FROM media_files`); e != nil {
+		t.Fatal(e)
+	}
+	f.s.now = func() time.Time { return monday }
+	if _, e := f.s.ProcessRSSDeferrals(ctx); e != nil {
+		t.Fatal(e)
+	}
+	var state, outcome string
+	if e := f.db.QueryRow(`SELECT state,outcome FROM rss_deferrals`).Scan(&state, &outcome); e != nil {
+		t.Fatal(e)
+	}
+	if state != "stale" || outcome != "stale_target" {
+		t.Fatalf("a present registration must resolve the deferral as stale: %s/%s", state, outcome)
+	}
+	var downloads int
+	if e := f.db.QueryRow(`SELECT COUNT(*) FROM downloads`).Scan(&downloads); e != nil || downloads != 0 {
+		t.Fatalf("a present-registered episode was replaced: %d (%v)", downloads, e)
+	}
+}
+
 // A release more than 30 days before its air date is never parked for months:
 // it gets the explicit terminal message with the manual/scheduled-search
 // alternative, exactly like the announce path.

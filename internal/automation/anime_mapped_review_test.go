@@ -109,6 +109,83 @@ func TestReviewMappedAnimeAutomationQueuesExactCohortBeyondBatchAndDoesNotDuplic
 	}
 }
 
+func TestReviewMappedAnimeAutomationQueuesWhenRegisteredFilesAreMissing(t *testing.T) {
+	seed := []struct {
+		episode int64
+		path    string
+		sha     string
+	}{
+		{1, "Anime/Canonical Anime/ep1.mkv", "gone1"},
+		{2, "Anime/Canonical Anime/ep2.mkv", "gone2"},
+		{3, "Anime/Canonical Anime/ep3.mkv", "gone3"},
+	}
+	register := func(t *testing.T, f fixture, missing bool) {
+		t.Helper()
+		for _, s := range seed {
+			q := `INSERT INTO media_files(series_id,relative_path,size_bytes,sha256,probe_json,imported_at,origin`
+			if missing {
+				q += `,missing_at`
+			}
+			q += `) VALUES(5,?,10,?,'{}',1,'existing'`
+			if missing {
+				q += `,unixepoch()`
+			}
+			q += `)`
+			res, err := f.db.Exec(q, s.path, s.sha)
+			if err != nil {
+				t.Fatal(err)
+			}
+			id, err := res.LastInsertId()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.db.Exec(`INSERT INTO episode_files(episode_id,media_file_id) VALUES(?,?)`, s.episode, id); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	t.Run("missing registration still queues the mapped cohort", func(t *testing.T) {
+		f := animeMappedReviewFixture(t)
+		register(t, f, true)
+		animeMappedReviewConsent(t, f, "mapped", true, true, 3)
+		configure(t, f.s, true, "download", 1)
+		ctx := context.Background()
+		if _, err := f.s.ProcessNext(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.s.Request(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.s.ProcessNext(ctx); err != nil {
+			t.Fatal(err)
+		}
+		var count int
+		if err := f.db.QueryRow(`SELECT COUNT(*) FROM downloads`).Scan(&count); err != nil || count != 1 {
+			t.Fatal("a missing registration blocked the mapped cohort", count, err)
+		}
+	})
+	t.Run("present registration keeps every episode", func(t *testing.T) {
+		f := animeMappedReviewFixture(t)
+		register(t, f, false)
+		animeMappedReviewConsent(t, f, "mapped", true, true, 3)
+		configure(t, f.s, true, "download", 1)
+		ctx := context.Background()
+		if _, err := f.s.ProcessNext(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.s.Request(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.s.ProcessNext(ctx); err != nil {
+			t.Fatal(err)
+		}
+		var count int
+		if err := f.db.QueryRow(`SELECT COUNT(*) FROM downloads`).Scan(&count); err != nil || count != 0 {
+			t.Fatal("a present registration allowed the mapped cohort", count, err)
+		}
+	})
+}
+
 func TestReviewMappedAnimeAutomationRefusesUnknownPartialSupersetAndUnconsentedPacks(t *testing.T) {
 	for _, tc := range []struct {
 		name, title     string

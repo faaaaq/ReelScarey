@@ -20,8 +20,10 @@ the currently selected status. Each page returns up to 50 entries.
 
 Statuses have this precedence:
 
-1. **In library:** an existing file registration, including shared episode files.
-   These entries appear in Calendar; Wanted excludes them.
+1. **In library:** a file registration whose registered path was present at the
+   last background check, including shared episode files. A registration the
+   reconciler marked missing is not on disk, so it no longer counts as in
+   library. These entries appear in Calendar; Wanted excludes them.
 2. **Needs attention:** a tracked blocked/failed download reserves this target.
 3. **In progress:** another active queued/submitting/downloading/importing job.
 4. **No date:** no valid full calendar date in saved metadata.

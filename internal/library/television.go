@@ -47,7 +47,7 @@ func (s *Store) Series(ctx context.Context, tmdbID int64) (Item, error) {
 	return scan(s.db.QueryRowContext(ctx, "SELECT "+columns+" FROM media_items WHERE kind='series' AND tmdb_id=?", tmdbID))
 }
 
-const seasonColumns = `s.id,s.tmdb_id,s.number,s.title,s.overview,s.air_date,s.episode_count,s.monitored,s.loaded_at,(SELECT COUNT(*) FROM episodes e WHERE e.season_id=s.id),(SELECT COUNT(*) FROM episodes e WHERE e.season_id=s.id AND e.monitored=1),(SELECT COUNT(*) FROM episodes e WHERE e.season_id=s.id AND EXISTS(SELECT 1 FROM episode_files ef WHERE ef.episode_id=e.id))`
+const seasonColumns = `s.id,s.tmdb_id,s.number,s.title,s.overview,s.air_date,s.episode_count,s.monitored,s.loaded_at,(SELECT COUNT(*) FROM episodes e WHERE e.season_id=s.id),(SELECT COUNT(*) FROM episodes e WHERE e.season_id=s.id AND e.monitored=1),(SELECT COUNT(*) FROM episodes e WHERE e.season_id=s.id AND EXISTS(SELECT 1 FROM episode_files ef JOIN media_files mf ON mf.id=ef.media_file_id WHERE ef.episode_id=e.id AND mf.missing_at IS NULL))`
 
 func scanSeason(row scanner) (TVSeason, error) {
 	var v TVSeason
@@ -101,7 +101,7 @@ func (s *Store) TVSeason(ctx context.Context, id int64, number int) (TVSeasonDet
 	if e != nil {
 		return out, e
 	}
-	rows, e := tx.QueryContext(ctx, `SELECT e.id,e.tmdb_id,e.number,e.title,e.overview,e.air_date,e.runtime_minutes,e.monitored,EXISTS(SELECT 1 FROM episode_files ef WHERE ef.episode_id=e.id),COALESCE((SELECT mf.relative_path FROM episode_files ef JOIN media_files mf ON mf.id=ef.media_file_id WHERE ef.episode_id=e.id ORDER BY ef.media_file_id LIMIT 1),''),(SELECT ef.media_file_id FROM episode_files ef WHERE ef.episode_id=e.id ORDER BY ef.media_file_id LIMIT 1) FROM episodes e WHERE e.season_id=? ORDER BY e.number`, out.Season.ID)
+	rows, e := tx.QueryContext(ctx, `SELECT e.id,e.tmdb_id,e.number,e.title,e.overview,e.air_date,e.runtime_minutes,e.monitored,EXISTS(SELECT 1 FROM episode_files ef JOIN media_files mf ON mf.id=ef.media_file_id WHERE ef.episode_id=e.id AND mf.missing_at IS NULL),COALESCE((SELECT mf.relative_path FROM episode_files ef JOIN media_files mf ON mf.id=ef.media_file_id WHERE ef.episode_id=e.id ORDER BY mf.missing_at IS NOT NULL,ef.media_file_id LIMIT 1),''),(SELECT ef.media_file_id FROM episode_files ef JOIN media_files mf ON mf.id=ef.media_file_id WHERE ef.episode_id=e.id ORDER BY mf.missing_at IS NOT NULL,ef.media_file_id LIMIT 1) FROM episodes e WHERE e.season_id=? ORDER BY e.number`, out.Season.ID)
 	if e != nil {
 		return out, e
 	}

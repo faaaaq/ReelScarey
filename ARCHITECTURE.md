@@ -196,7 +196,8 @@ download and file index; existing movie journals retain default index -1. Existi
 movie file IDs, encrypted payloads, leases and journal phases are migrated intact.
 Each file registration commits with its episode associations and journal phase;
 the parent completes after all files commit. A later failure retains previous
-imports and resumes the remaining files. Availability derives from episode_files.
+imports and resumes the remaining files. Availability derives from episode_files
+joined against registered media files that are not marked missing.
 
 Planned entities (design, **not implemented schema**):
 

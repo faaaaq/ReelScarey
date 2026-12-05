@@ -1004,8 +1004,11 @@ episode_count, monitored, loaded_at, known_episodes, selected_episodes and
 available_episodes.
 Season GET returns `{ "season": {...}, "episodes": [...], "revision": 1,
 "series_monitored": true }`. Episodes include id, tmdb_id, number, title,
-overview, air_date, runtime_minutes, monitored, effective_monitored, available
-and file_path (registered relative media path; empty when not imported).
+overview, air_date, runtime_minutes, monitored, effective_monitored, available,
+file_id and file_path (registered relative media path; empty when not imported).
+`file_id`/`file_path` may remain set while `available` is false: the registered
+file was missing on disk at the background check. The reconciler clears the
+missing mark when the file returns to its registered path.
 Effective monitoring requires all three show/season/episode switches to be on.
 Every TV change/refresh compares the show revision transactionally and increments
 it; stale edits return 409 revision_conflict. Invalid child targets roll back the

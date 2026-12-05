@@ -37,7 +37,7 @@ func sameMappedTarget(a, b searchTarget) bool {
 
 func (s *Service) mappedEligibility(ctx context.Context, mediaID int64) (map[int64]searchTarget, error) {
 	date := s.now().Format("2006-01-02")
-	rows, e := s.db.QueryContext(ctx, targetSQL+` AS mapped WHERE media_id=? AND anime_mode='mapped' AND episode_id IN (SELECT episode_id FROM anime_order_entries WHERE media_id=?) AND NOT EXISTS(SELECT 1 FROM episode_files ef WHERE ef.episode_id=mapped.episode_id) ORDER BY key LIMIT 5001`, date, 0, mediaID, mediaID)
+	rows, e := s.db.QueryContext(ctx, targetSQL+` AS mapped WHERE media_id=? AND anime_mode='mapped' AND episode_id IN (SELECT episode_id FROM anime_order_entries WHERE media_id=?) AND NOT EXISTS(SELECT 1 FROM episode_files ef JOIN media_files mf ON mf.id=ef.media_file_id WHERE ef.episode_id=mapped.episode_id AND mf.missing_at IS NULL) ORDER BY key LIMIT 5001`, date, 0, mediaID, mediaID)
 	if e != nil {
 		return nil, e
 	}
@@ -326,7 +326,7 @@ func (s *Service) mappedGuard(c claim, plan mappedPlan, profile quality.Profile)
 			if !sameMappedTarget(fresh, expected) {
 				return ErrLease
 			}
-			if err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM episode_files WHERE episode_id=?`, *expected.EpisodeID).Scan(&count); err != nil {
+			if err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM episode_files ef JOIN media_files mf ON mf.id=ef.media_file_id WHERE ef.episode_id=? AND mf.missing_at IS NULL`, *expected.EpisodeID).Scan(&count); err != nil {
 				return err
 			}
 			if count != 0 {

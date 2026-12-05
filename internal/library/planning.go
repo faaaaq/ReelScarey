@@ -104,7 +104,7 @@ LEFT JOIN (SELECT media_id,updated_at FROM media_enrichment) enrichment_meta ON 
 
 const planningCTE = `WITH clock AS (SELECT ? AS today), modes AS (SELECT ? AS calendar), movie_base AS (
  SELECT m.id,m.title,m.year,m.release_date,m.theatrical_release_date,m.digital_release_date,m.physical_release_date,m.poster_path,m.overview,m.monitored,
- EXISTS(SELECT 1 FROM media_files f WHERE f.movie_id=m.id AND (mv.version='' OR (mv.version='hd' AND f.video_resolution BETWEEN 1 AND 1080) OR (mv.version='uhd' AND f.video_resolution=2160))) AS available,
+ EXISTS(SELECT 1 FROM media_files f WHERE f.movie_id=m.id AND f.missing_at IS NULL AND (mv.version='' OR (mv.version='hd' AND f.video_resolution BETWEEN 1 AND 1080) OR (mv.version='uhd' AND f.video_resolution=2160))) AS available,
  COALESCE((SELECT d.id FROM downloads d WHERE d.movie_id=m.id AND d.kind='movie' AND d.state NOT IN ('completed','cancelled') AND (mv.version='' OR d.movie_version IN ('',mv.version)) ORDER BY d.created_at DESC,d.id DESC LIMIT 1),'') AS download_id,mv.version AS movie_version
  FROM media_items m CROSS JOIN (SELECT '' AS version UNION ALL SELECT 'hd' UNION ALL SELECT 'uhd') mv LEFT JOIN movie_version_settings vs ON vs.media_id=m.id
  WHERE m.kind='movie' AND ((COALESCE(vs.enabled,0)=0 AND mv.version='') OR (vs.enabled=1 AND mv.version<>''))
@@ -129,7 +129,7 @@ const planningCTE = `WITH clock AS (SELECT ? AS today), modes AS (SELECT ? AS ca
  SELECT m.kind,m.id,e.id,m.title,m.year,e.title,s.number,e.number,e.air_date,'' AS release_kind,'' AS raw_theatrical,'' AS raw_digital,'' AS raw_physical,m.poster_path,CASE WHEN e.overview<>'' THEN e.overview ELSE m.overview END,
  (m.monitored=1 AND s.monitored=1 AND e.monitored=1),
  CASE WHEN m.monitored=0 THEN 'Show monitoring is paused.' WHEN s.monitored=0 THEN 'Season monitoring is paused.' WHEN e.monitored=0 THEN 'Episode is not monitored.' ELSE '' END,
- EXISTS(SELECT 1 FROM episode_files ef WHERE ef.episode_id=e.id),
+ EXISTS(SELECT 1 FROM episode_files ef JOIN media_files mf ON mf.id=ef.media_file_id WHERE ef.episode_id=e.id AND mf.missing_at IS NULL),
  COALESCE((SELECT d.id FROM episode_downloads ed JOIN downloads d ON d.id=ed.download_id WHERE ed.episode_id=e.id AND d.state NOT IN ('completed','cancelled') ORDER BY d.created_at DESC,d.id DESC LIMIT 1),''),''
  FROM episodes e JOIN seasons s ON s.id=e.season_id JOIN media_items m ON m.id=s.series_id WHERE s.loaded_at<>'' AND m.kind='series'
 ), normalized AS (

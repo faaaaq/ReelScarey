@@ -421,8 +421,8 @@ describe("TV catalog and monitoring", () => {
     const season = {
       ...show.seasons[0],
       loaded_at: "2026-10-22",
-      episode_count: 3,
-      known_episodes: 3,
+      episode_count: 4,
+      known_episodes: 4,
       available_episodes: 1,
     };
     const filePath = "TV/Test TV series/Season 01/Pilot.mkv";
@@ -456,11 +456,19 @@ describe("TV catalog and monitoring", () => {
               available: false,
               air_date: "2099-01-16",
             },
+            {
+              id: 12,
+              number: 4,
+              title: "Vanished",
+              available: false,
+              file_id: 77,
+              air_date: "2025-01-16",
+            },
           ],
         });
     });
     mount("/series/7");
-    expect(await screen.findByText("1 / 3 on disk")).toBeVisible();
+    expect(await screen.findByText("1 / 4 on disk")).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "Season 1" }));
     const table = within(
       await screen.findByRole("table", { name: "Season 1 episodes" }),
@@ -468,6 +476,7 @@ describe("TV catalog and monitoring", () => {
     expect(table.getByText("On disk")).toBeVisible();
     expect(table.getByText("Missing")).toBeVisible();
     expect(table.getByText("Upcoming")).toBeVisible();
+    expect(table.getByText("File missing")).toBeVisible();
     await userEvent.click(table.getByText("Pilot.mkv"));
     expect(table.getByText(filePath).closest("details")).toHaveAttribute(
       "open",

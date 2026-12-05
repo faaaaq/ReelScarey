@@ -205,6 +205,48 @@ func TestAnnounceIntegrationNeverReplacesRegisteredEpisode(t *testing.T) {
 	}
 }
 
+// A registered episode file the reconciler marked missing is no longer on disk,
+// so the announce path may reserve a replacement for the exact episode.
+func TestAnnounceIntegrationGrabsWhenRegisteredEpisodeFileIsMissing(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	addAnnounceTVFixture(t, f)
+	configure(t, f.s, true, "search", 10)
+	setAnnounceMinSeeders(t, f, 0)
+	res, err := f.db.Exec(`INSERT INTO media_files(series_id,relative_path,size_bytes,sha256,probe_json,imported_at,origin,missing_at) VALUES(5,'Shows/existing.mkv',10,'existing','{"width":1920,"height":1080}',1,'existing',unixepoch())`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fileID, err := res.LastInsertId()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Exec(`INSERT INTO episode_files(episode_id,media_file_id) VALUES(1,?)`, fileID); err != nil {
+		t.Fatal(err)
+	}
+	addAnnounceSource(t, f, 1, 1, 7)
+	id := addAnnounceEvent(t, f, "Show.S01E01.1080p.English.WEB", "904", 7, "pending")
+
+	if _, err := f.s.ProcessAnnounces(ctx); err != nil {
+		t.Fatal(err)
+	}
+	state, outcome := announceEventState(t, f, id)
+	if state != "done" {
+		t.Fatalf("a processed event must be resolved: state=%s outcome=%s", state, outcome)
+	}
+	switch outcome {
+	case "unmatched", "ambiguous", "rejected", "stale_source", "stale_policy":
+		t.Fatalf("a missing registration still blocked the announce: %s", outcome)
+	}
+	v, ok := announceCandidate(t, f, id)
+	if !ok {
+		t.Fatalf("the announce never reached the transfer reservation: outcome=%s", outcome)
+	}
+	if v.Kind != "series" || v.MovieID != 5 || len(v.Targets) != 1 || v.Targets[0].EpisodeID != 1 {
+		t.Fatalf("wrong episode reserved for the missing registration: %+v", v)
+	}
+}
+
 // A duplicate delivery of one event must be processed exactly once: a second
 // pass finds nothing pending and leaves the resolved event and its single
 // reservation untouched.

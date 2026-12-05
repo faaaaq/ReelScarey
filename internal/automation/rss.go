@@ -528,9 +528,11 @@ func (s *Service) rssTargetsLimited(ctx context.Context, limit int) (rssIndex, r
 }
 
 // loadRSSFileMaps indexes registered movie resolutions and episode files once
-// per feed pass. Both the present and future indexes point at these maps.
+// per feed pass. Both the present and future indexes point at these maps. A
+// registration the reconciler marked missing is not on disk, so it must not
+// stand in for an existing file and block the feed grab.
 func (s *Service) loadRSSFileMaps(ctx context.Context, idx *rssIndex) error {
-	rows, e := s.db.QueryContext(ctx, `SELECT movie_id,video_resolution FROM media_files WHERE movie_id IS NOT NULL`)
+	rows, e := s.db.QueryContext(ctx, `SELECT movie_id,video_resolution FROM media_files WHERE movie_id IS NOT NULL AND missing_at IS NULL`)
 	if e != nil {
 		return e
 	}
@@ -548,7 +550,7 @@ func (s *Service) loadRSSFileMaps(ctx context.Context, idx *rssIndex) error {
 	if e != nil {
 		return e
 	}
-	rows, e = s.db.QueryContext(ctx, `SELECT episode_id FROM episode_files`)
+	rows, e = s.db.QueryContext(ctx, `SELECT ef.episode_id FROM episode_files ef JOIN media_files mf ON mf.id=ef.media_file_id WHERE mf.missing_at IS NULL`)
 	if e != nil {
 		return e
 	}
@@ -893,13 +895,14 @@ func (s *Service) rssGuard(c rssClaim, t searchTarget, p quality.Profile) transf
 			return ErrLease
 		}
 		// Feed checking never replaces registered media. Recheck immediately
-		// inside the reservation transaction, after metainfo retrieval.
+		// inside the reservation transaction, after metainfo retrieval. A
+		// registration marked missing is not on disk and may be replaced.
 		if t.TV {
-			if e = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM episode_files WHERE episode_id=?`, *t.EpisodeID).Scan(&count); e != nil {
+			if e = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM episode_files ef JOIN media_files mf ON mf.id=ef.media_file_id WHERE ef.episode_id=? AND mf.missing_at IS NULL`, *t.EpisodeID).Scan(&count); e != nil {
 				return e
 			}
 		} else {
-			if e = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM media_files WHERE movie_id=? AND (?='' OR video_resolution=0 OR (?='hd' AND video_resolution BETWEEN 1 AND 1080) OR (?='uhd' AND video_resolution=2160))`, t.MediaID, t.MovieVersion, t.MovieVersion, t.MovieVersion).Scan(&count); e != nil {
+			if e = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM media_files WHERE movie_id=? AND missing_at IS NULL AND (?='' OR video_resolution=0 OR (?='hd' AND video_resolution BETWEEN 1 AND 1080) OR (?='uhd' AND video_resolution=2160))`, t.MediaID, t.MovieVersion, t.MovieVersion, t.MovieVersion).Scan(&count); e != nil {
 				return e
 			}
 		}

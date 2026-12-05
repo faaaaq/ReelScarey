@@ -441,8 +441,9 @@ func (s *Service) rssDeferralGuard(id int64, owner string, t searchTarget, p qua
 			return ErrLease
 		}
 		// Registered media is never replaced automatically, at deferral time
-		// or at wake time.
-		if e = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM episode_files WHERE episode_id=?`, *t.EpisodeID).Scan(&count); e != nil {
+		// or at wake time. A registration marked missing is no longer on disk,
+		// so it does not block the deferred grab.
+		if e = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM episode_files ef JOIN media_files mf ON mf.id=ef.media_file_id WHERE ef.episode_id=? AND mf.missing_at IS NULL`, *t.EpisodeID).Scan(&count); e != nil {
 			return e
 		}
 		if count != 0 {

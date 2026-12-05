@@ -200,7 +200,7 @@ func reserveTV(ctx context.Context, tx *sql.Tx, id string, seriesID int64, targe
 			return e
 		}
 		var busy int
-		if e := tx.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM episode_downloads WHERE episode_id=? AND download_id<>?)+(SELECT COUNT(*) FROM episode_files ef JOIN media_files mf ON mf.id=ef.media_file_id WHERE ef.episode_id=? AND mf.id<>? AND (mf.download_id IS NULL OR mf.download_id<>?))+(SELECT COUNT(*) FROM youtube_jobs WHERE episode_id=? AND target_kind='episode' AND state NOT IN ('completed','cancelled','failed'))`, t.EpisodeID, id, t.EpisodeID, replacementID, id, t.EpisodeID).Scan(&busy); e != nil {
+		if e := tx.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM episode_downloads WHERE episode_id=? AND download_id<>?)+(SELECT COUNT(*) FROM episode_files ef JOIN media_files mf ON mf.id=ef.media_file_id WHERE ef.episode_id=? AND mf.id<>? AND mf.missing_at IS NULL AND (mf.download_id IS NULL OR mf.download_id<>?))+(SELECT COUNT(*) FROM youtube_jobs WHERE episode_id=? AND target_kind='episode' AND state NOT IN ('completed','cancelled','failed'))`, t.EpisodeID, id, t.EpisodeID, replacementID, id, t.EpisodeID).Scan(&busy); e != nil {
 			return e
 		}
 		if busy > 0 {

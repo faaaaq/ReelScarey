@@ -47,7 +47,7 @@ func (s *Service) SearchAnimePack(ctx context.Context, seriesID int64, episodeID
 		var target TVTarget
 		var loaded string
 		var available, busy int
-		e = s.db.QueryRowContext(ctx, `SELECT e.id,e.tmdb_id,s.number,e.number,e.title,a.absolute_number,s.loaded_at,EXISTS(SELECT 1 FROM episode_files f WHERE f.episode_id=e.id),EXISTS(SELECT 1 FROM episode_downloads ed JOIN downloads d ON d.id=ed.download_id WHERE ed.episode_id=e.id AND d.state NOT IN ('completed','cancelled')) FROM episodes e JOIN seasons s ON s.id=e.season_id LEFT JOIN anime_episode_numbers a ON a.episode_id=e.id WHERE e.id=? AND s.series_id=?`, id, seriesID).Scan(&target.EpisodeID, &target.TMDbID, &target.Season, &target.Number, &target.Title, &target.AbsoluteNumber, &loaded, &available, &busy)
+		e = s.db.QueryRowContext(ctx, `SELECT e.id,e.tmdb_id,s.number,e.number,e.title,a.absolute_number,s.loaded_at,EXISTS(SELECT 1 FROM episode_files ef JOIN media_files mf ON mf.id=ef.media_file_id WHERE ef.episode_id=e.id AND mf.missing_at IS NULL),EXISTS(SELECT 1 FROM episode_downloads ed JOIN downloads d ON d.id=ed.download_id WHERE ed.episode_id=e.id AND d.state NOT IN ('completed','cancelled')) FROM episodes e JOIN seasons s ON s.id=e.season_id LEFT JOIN anime_episode_numbers a ON a.episode_id=e.id WHERE e.id=? AND s.series_id=?`, id, seriesID).Scan(&target.EpisodeID, &target.TMDbID, &target.Season, &target.Number, &target.Title, &target.AbsoluteNumber, &loaded, &available, &busy)
 		if e == sql.ErrNoRows {
 			return nil, problem("invalid_anime_selection", "Every selected episode must belong to this saved Anime show.")
 		}

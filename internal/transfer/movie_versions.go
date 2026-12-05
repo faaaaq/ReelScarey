@@ -57,7 +57,7 @@ func reserveMovieVersion(ctx context.Context, tx *sql.Tx, mediaID int64, version
 	err := tx.QueryRowContext(ctx, `SELECT
  (SELECT COUNT(*) FROM downloads WHERE movie_id=? AND kind='movie' AND id<>? AND state NOT IN ('completed','cancelled') AND (? IN ('','replacement') OR movie_version IN ('','additional','replacement') OR movie_version=?))+
  (SELECT COUNT(*) FROM youtube_jobs WHERE media_id=? AND target_kind='movie' AND state NOT IN ('completed','cancelled','failed'))+
- (SELECT COUNT(*) FROM media_files WHERE movie_id=? AND ? NOT IN ('additional','replacement') AND (?='' OR video_resolution=0 OR (?='hd' AND video_resolution BETWEEN 1 AND 1080) OR (?='uhd' AND video_resolution=2160)))`, mediaID, exceptJob, version, version, mediaID, mediaID, version, version, version, version).Scan(&active)
+ (SELECT COUNT(*) FROM media_files WHERE movie_id=? AND missing_at IS NULL AND ? NOT IN ('additional','replacement') AND (?='' OR video_resolution=0 OR (?='hd' AND video_resolution BETWEEN 1 AND 1080) OR (?='uhd' AND video_resolution=2160)))`, mediaID, exceptJob, version, version, mediaID, mediaID, version, version, version, version).Scan(&active)
 	if err != nil {
 		return err
 	}

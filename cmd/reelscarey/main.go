@@ -28,6 +28,7 @@ import (
 	"github.com/faaaaq/ReelScarey/internal/httpapi"
 	"github.com/faaaaq/ReelScarey/internal/instance"
 	"github.com/faaaaq/ReelScarey/internal/jellyfin"
+	"github.com/faaaaq/ReelScarey/internal/library"
 	"github.com/faaaaq/ReelScarey/internal/mediaanalysis"
 	"github.com/faaaaq/ReelScarey/internal/metadata"
 	"github.com/faaaaq/ReelScarey/internal/music"
@@ -423,6 +424,9 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger) (bool, e
 		return false, err
 	}
 	nfoWorker := &nfoexport.Worker{DB: db, MediaRoot: cfg.MediaDir}
+	// Library cannot import organization without a cycle, so the shared media
+	// read gate is injected here instead.
+	reconciler := &library.Reconciler{DB: db, MediaRoot: cfg.MediaDir, MediaGate: organization.ReadMedia}
 	server := &http.Server{Addr: cfg.ListenAddr, Handler: httpapi.New(db, cfg, logger, assets, version, httpapi.Dependencies{Auth: authService, Metadata: metadataService, Music: musicService, Transfer: transferService, Automation: automationService, Subtitle: subtitleService, YouTubeInspector: httpYouTubeInspector, YouTubeSubtitles: httpYouTubeSubtitles, TIDAL: tidalProvider, Secrets: secretStore, Notify: notifyService, TOTP: totpStore, Emby: embyService, EmbyMonitor: embyMonitor, Jellyfin: jellyfinService, Plex: plexService, VPN: vpnService, Announce: announceService, Bot: botService, Backups: backupService, MetadataRefresh: metadataRefresh, NFOExport: nfoWorker}), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 40 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10}
 	listener, err := net.Listen("tcp", cfg.ListenAddr)
 	if err != nil {
@@ -588,6 +592,13 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger) (bool, e
 		}
 	})
 	defer workers.join(nfoDone, "nfo")
+	reconcileDone := make(chan struct{})
+	go guardWorker(logger, "reconcile", reconcileDone, func() {
+		if waitRecovery(workerCtx, cfg.ConfigDir) {
+			reconciler.Run(workerCtx, logger)
+		}
+	})
+	defer workers.join(reconcileDone, "reconcile")
 	artworkDone := make(chan struct{})
 	go guardWorker(logger, "artwork", artworkDone, func() {
 		if waitRecovery(workerCtx, cfg.ConfigDir) {

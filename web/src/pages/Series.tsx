@@ -972,6 +972,11 @@ function SeasonEpisodes({
             <tbody>
               {episodes.map((e) => {
                 const upcoming = !!e.air_date && e.air_date > today;
+                // A registration the background check marked missing keeps its
+                // file_id, so the row can say the file is gone instead of
+                // pretending the episode was never registered.
+                const fileMissing =
+                  !!e.file_id && !!e.air_date && !upcoming && !e.available;
                 const download = downloadByEpisode.get(e.id);
                 const activeDownload =
                   !!download &&
@@ -1044,6 +1049,8 @@ function SeasonEpisodes({
                         </Label>
                       ) : e.available ? (
                         <Label kind="success">On disk</Label>
+                      ) : fileMissing ? (
+                        <Label kind="warning">File missing</Label>
                       ) : upcoming ? (
                         <Label kind="default">Upcoming</Label>
                       ) : (
@@ -1129,7 +1136,8 @@ function SeasonEpisodes({
           </Table>
           <p className="rs-form-help">
             Status reflects registered files. Paths are relative to the media
-            root.
+            root. The application checks registered files on a schedule and
+            marks them missing until the file is restored or re-registered.
           </p>
         </>
       )}

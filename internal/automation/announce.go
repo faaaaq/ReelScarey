@@ -520,13 +520,14 @@ func (s *Service) announceGuard(owner string, ev announceEvent, t searchTarget, 
 			return ErrLease
 		}
 		// No registered file appeared for the target while the download was
-		// being prepared: registered media is never replaced automatically.
+		// being prepared: registered media is never replaced automatically. A
+		// registration the reconciler marked missing is no longer on disk.
 		if t.TV {
-			if e := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM episode_files WHERE episode_id=?`, *t.EpisodeID).Scan(&count); e != nil {
+			if e := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM episode_files ef JOIN media_files mf ON mf.id=ef.media_file_id WHERE ef.episode_id=? AND mf.missing_at IS NULL`, *t.EpisodeID).Scan(&count); e != nil {
 				return e
 			}
 		} else {
-			if e := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM media_files WHERE movie_id=? AND (?='' OR video_resolution=0 OR (?='hd' AND video_resolution BETWEEN 1 AND 1080) OR (?='uhd' AND video_resolution=2160))`, t.MediaID, t.MovieVersion, t.MovieVersion, t.MovieVersion).Scan(&count); e != nil {
+			if e := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM media_files WHERE movie_id=? AND missing_at IS NULL AND (?='' OR video_resolution=0 OR (?='hd' AND video_resolution BETWEEN 1 AND 1080) OR (?='uhd' AND video_resolution=2160))`, t.MediaID, t.MovieVersion, t.MovieVersion, t.MovieVersion).Scan(&count); e != nil {
 				return e
 			}
 		}

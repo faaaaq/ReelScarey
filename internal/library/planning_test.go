@@ -101,6 +101,38 @@ func TestWantedDistinguishesDatesMonitoringRegistrationAndReservations(t *testin
 		t.Fatal("planning reads mutated state", before, after, e)
 	}
 }
+
+// A registration the reconciler marked missing is not on disk, so it must not
+// keep a target available; clearing the mark restores the availability fact
+// without touching the catalog rows.
+func TestWantedTreatsMissingRegistrationsAsMissing(t *testing.T) {
+	s, db := planningFixture(t)
+	ctx := context.Background()
+	// media file 2 backs the available movie and media file 1 the two shared
+	// episodes.
+	if _, e := db.Exec(`UPDATE media_files SET missing_at=unixepoch() WHERE id IN (1,2)`); e != nil {
+		t.Fatal(e)
+	}
+	movie, e := s.Wanted(ctx, PlanningFilter{Kind: "movie", Status: "missing", Query: "Available movie"}, planningNow)
+	if e != nil || movie.Total != 1 || movie.Items[0].Available || movie.Items[0].Status != "missing" {
+		t.Fatalf("a movie whose registration is missing stayed available: %+v (%v)", movie, e)
+	}
+	episode, e := s.Wanted(ctx, PlanningFilter{Kind: "series", Status: "missing", Query: "Shared second"}, planningNow)
+	if e != nil || episode.Total != 1 || episode.Items[0].Available || episode.Items[0].Status != "missing" || episode.Items[0].EpisodeID == nil || *episode.Items[0].EpisodeID != 1006 {
+		t.Fatalf("an episode whose registration is missing stayed available: %+v (%v)", episode, e)
+	}
+	if _, e = db.Exec(`UPDATE media_files SET missing_at=NULL WHERE id IN (1,2)`); e != nil {
+		t.Fatal(e)
+	}
+	restored, e := s.Calendar(ctx, PlanningFilter{Month: "2026-10", Status: "all", Kind: "movie", Query: "Available movie"}, planningNow)
+	if e != nil || restored.Total != 1 || !restored.Items[0].Available || restored.Items[0].Status != "available" {
+		t.Fatalf("a returned registration stayed missing: %+v (%v)", restored, e)
+	}
+	if gone, e := s.Wanted(ctx, PlanningFilter{Kind: "movie", Status: "missing", Query: "Available movie"}, planningNow); e != nil || gone.Total != 0 {
+		t.Fatalf("a restored registration re-entered the wanted list: %+v (%v)", gone, e)
+	}
+}
+
 func TestPlanningTitleOrderIgnoresLeadingThe(t *testing.T) {
 	s, db := planningFixture(t)
 	if _, e := db.Exec(`INSERT INTO media_items(id,kind,tmdb_id,title,year,monitored,release_date) VALUES(20,'movie',20,'The Apple fruit',2026,1,'2026-10-13'),(21,'movie',21,'Banana fruit',2026,1,'2026-10-13')`); e != nil {

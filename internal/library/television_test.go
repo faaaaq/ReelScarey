@@ -159,3 +159,61 @@ func TestBulkEpisodeMonitoringIsAtomicAndRevisionFenced(t *testing.T) {
 		t.Fatal("season batch changed episode choices", check, e)
 	}
 }
+
+// A registration the reconciler marked missing keeps its file identity so the
+// row can honestly say the file is gone, but the season's available count only
+// includes registrations present at the last check.
+func TestTVSeasonKeepsMissingFileIdentityWithoutCountingIt(t *testing.T) {
+	ctx := context.Background()
+	db, e := database.Open(ctx, t.TempDir())
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer db.Close()
+	s := New(db)
+	show := metadata.Series{Movie: metadata.Movie{TMDbID: 52, Title: "Missing file show"}, Seasons: []metadata.SeasonSummary{{TMDbID: 54, Number: 1, Title: "Season 1", EpisodeCount: 2}}}
+	item, _, e := s.AddSeries(ctx, show, true)
+	if e != nil {
+		t.Fatal(e)
+	}
+	detail, e := s.TVShow(ctx, item.ID)
+	if e != nil {
+		t.Fatal(e)
+	}
+	season := metadata.Season{SeasonSummary: show.Seasons[0], Episodes: []metadata.Episode{{TMDbID: 55, Number: 1, Title: "Gone"}, {TMDbID: 56, Number: 2, Title: "Never registered"}}}
+	if e = s.SaveSeason(ctx, item.ID, season, detail.Revision); e != nil {
+		t.Fatal(e)
+	}
+	saved, e := s.TVSeason(ctx, item.ID, 1)
+	if e != nil {
+		t.Fatal(e)
+	}
+	episodeID := saved.Episodes[0].ID
+	const filePath = "TV/Missing file show/Season 01/E01.mkv"
+	res, e := db.Exec(`INSERT INTO media_files(series_id,relative_path,size_bytes,sha256,probe_json,imported_at,origin,missing_at) VALUES(?,?,10,'gone','{}',1,'existing',unixepoch())`, item.ID, filePath)
+	if e != nil {
+		t.Fatal(e)
+	}
+	fileID, e := res.LastInsertId()
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.Exec(`INSERT INTO episode_files(episode_id,media_file_id) VALUES(?,?)`, episodeID, fileID); e != nil {
+		t.Fatal(e)
+	}
+	saved, e = s.TVSeason(ctx, item.ID, 1)
+	if e != nil || len(saved.Episodes) != 2 {
+		t.Fatalf("season details lost the episode rows: %+v (%v)", saved, e)
+	}
+	gone := saved.Episodes[0]
+	if gone.Available || gone.FileID == nil || *gone.FileID != fileID || gone.FilePath != filePath {
+		t.Fatalf("a missing registration lost its file identity: %+v", gone)
+	}
+	if saved.Season.AvailableEpisodes != 0 || saved.Season.KnownEpisodes != 2 {
+		t.Fatalf("the season count included a missing file: %+v", saved.Season)
+	}
+	showDetail, e := s.TVShow(ctx, item.ID)
+	if e != nil || len(showDetail.Seasons) != 1 || showDetail.Seasons[0].AvailableEpisodes != 0 {
+		t.Fatalf("the show summary counted a missing file: %+v (%v)", showDetail, e)
+	}
+}

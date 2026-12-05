@@ -13,7 +13,10 @@ automation continues independently.
 - Status uses the saved parent catalog status: missing, available or downloading.
   For shows, available is labeled **Episode files registered**, which does not
   assert that every episode is available. Use the episode list or Wanted for
-  individual episode facts. Registered status is not a disk check.
+  individual episode facts. Availability reflects registered files that are
+  still on disk: a bounded background reconciliation stats each registered file
+  (100 per 30-second tick) and marks it missing until it is restored or
+  re-registered. HTTP reads only use those recorded facts; they never scan disk.
 - Monitoring filters the parent movie/show preference. It does not recalculate
   child season/episode selections; Wanted provides effective episode monitoring.
 - Sort by title A–Z/Z–A, year newest/oldest, or recently added. Unknown years sort
