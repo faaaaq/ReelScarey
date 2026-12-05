@@ -1035,7 +1035,25 @@ it("shows and controls the live automatic title queue in the jobs view", async (
   const card = await screen.findByRole("region", {
     name: "Automatic title updates",
   });
+  // The queue card comes first so a stalled queue is the first thing shown,
+  // ahead of the intro copy and the track-cleanup form.
+  expect(card.previousElementSibling?.tagName).toBe("H2");
+  for (const later of [
+    screen.getByText(/Progress and stop controls stay available/),
+    screen.getByText("Start a track cleanup"),
+  ])
+    expect(
+      card.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   expect(within(card).getByText("3 title updates waiting")).toBeVisible();
+  expect(
+    within(card).getByText(
+      "A title update rewrites the title tag embedded in the video file to match the catalog title. Files are rewritten one at a time, in place.",
+    ),
+  ).toBeVisible();
+  expect(
+    within(card).getByText("Waiting for the worker to claim the next file."),
+  ).toBeVisible();
   expect(
     within(card).getByText("Preparing the next title update."),
   ).toBeVisible();
@@ -1123,4 +1141,82 @@ it("names the active title rewrite and lists the queued files", async () => {
   expect(
     within(card).getByRole("link", { name: "Live monitor" }),
   ).toHaveAttribute("href", "/jobs/update-42");
+});
+
+it("marks a file that is waiting out a failed attempt", async () => {
+  const queue = {
+    paused: false,
+    pending: 2,
+    files: [
+      {
+        file_id: 41,
+        media_id: 1,
+        title: "First feature",
+        year: 1999,
+        kind: "movie",
+        relative_path: "Movies/First/First feature.mkv",
+        next_attempt: 0,
+        retry: false,
+      },
+      {
+        file_id: 42,
+        media_id: 2,
+        title: "Second feature",
+        kind: "movie",
+        relative_path: "Movies/Second/Second feature.mkv",
+        next_attempt: 4102444800,
+        retry: true,
+      },
+    ],
+  };
+  setup((url) => {
+    if (url.endsWith("/organization/title-queue")) return Response.json(queue);
+  });
+  mount("/organization?view=jobs");
+  const card = await screen.findByRole("region", {
+    name: "Automatic title updates",
+  });
+  expect(
+    within(card).getByText(
+      "A file that failed an attempt waits a few minutes and retries automatically.",
+    ),
+  ).toBeVisible();
+  const retrying = within(card).getByText(/Second feature —/);
+  expect(within(retrying).getByText("· retrying")).toBeVisible();
+  // A claimable file carries no retry marker.
+  const claimable = within(card).getByText(/First feature \(1999\)/);
+  expect(within(claimable).queryByText("· retrying")).not.toBeInTheDocument();
+});
+
+it("explains that another running job holds the worker", async () => {
+  setup((url, options) => {
+    if (url.endsWith("/organization/title-queue"))
+      return Response.json({ paused: false, pending: 2 });
+    if (url.endsWith("/organization/plans") && !options?.method)
+      return Response.json({
+        items: [
+          {
+            id: "cleanup-1",
+            state: "running",
+            phase: "",
+            message: "Hiding media tracks.",
+            files: [],
+            created_at: 1,
+            updated_at: 2,
+          },
+        ],
+      });
+  });
+  mount("/organization?view=jobs");
+  const card = await screen.findByRole("region", {
+    name: "Automatic title updates",
+  });
+  expect(
+    await within(card).findByText(
+      "The organization worker is busy with another job; the queue waits.",
+    ),
+  ).toBeVisible();
+  expect(
+    within(card).queryByText("Waiting for the worker to claim the next file."),
+  ).not.toBeInTheDocument();
 });

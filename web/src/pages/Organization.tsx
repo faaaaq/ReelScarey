@@ -125,6 +125,21 @@ const templates = {
     "Season {season:02}/{title} - S{season:02}E{episode:02}{episode_range} - {episode_title}",
 };
 
+/** Why a queued title update is not being claimed right now. The owner sees the
+ * most immediate reason only, so the queue never looks stuck for no reason. A
+ * busy worker is real state from the plans list, never an invented promise. */
+function titleQueueWaitingReason(queue: TitleQueue, workerBusy: boolean) {
+  if (queue.paused)
+    return "The queue is paused; no file is claimed until it resumes.";
+  if (queue.active_title)
+    return "One file is being rewritten now; the rest wait for their turn.";
+  if (workerBusy)
+    return "The organization worker is busy with another job; the queue waits.";
+  if (queue.files?.some((file) => file.retry))
+    return "A file that failed an attempt waits a few minutes and retries automatically.";
+  return "Waiting for the worker to claim the next file.";
+}
+
 export function Organization() {
   const config = useResource<Config>("/organization");
   const [viewParams, setViewParams] = useSearchParams();
@@ -454,6 +469,12 @@ function Reorganize({
   const titleQueue = useLiveResource<TitleQueue>(
     view === "jobs" || mediaID ? "/organization/title-queue" : null,
     2000,
+  );
+  // A different running plan holds the organization worker, which is why a
+  // pending title update is not claimed yet.
+  const otherJobRunning = !!jobs?.some(
+    (job) =>
+      job.state === "running" && job.id !== titleQueue.data?.active_plan_id,
   );
   const [queueBusy, setQueueBusy] = useState(false),
     [queueError, setQueueError] = useState("");
@@ -1317,10 +1338,6 @@ function Reorganize({
         aria-label="Organization jobs"
       >
         <h2>Jobs & history</h2>
-        <p>
-          Progress and stop controls stay available when you leave this page.
-          Stopping finishes the current file safely.
-        </p>
         {titleQueue.data &&
           (titleQueue.data.pending > 0 || titleQueue.data.paused) && (
             <div
@@ -1330,6 +1347,14 @@ function Reorganize({
             >
               <h3>Automatic title updates</h3>
               <p>{titleQueueSummary(titleQueue.data)}</p>
+              <p className="rs-muted">
+                A title update rewrites the title tag embedded in the video file
+                to match the catalog title. Files are rewritten one at a time,
+                in place.
+              </p>
+              <p className="rs-muted">
+                {titleQueueWaitingReason(titleQueue.data, otherJobRunning)}
+              </p>
               {titleQueue.data.message && (
                 <p className="rs-muted">{titleQueue.data.message}</p>
               )}
@@ -1352,6 +1377,9 @@ function Reorganize({
                         {file.title}
                         {file.year != null ? ` (${file.year})` : ""} —{" "}
                         {file.relative_path}
+                        {file.retry && (
+                          <span className="rs-muted"> · retrying</span>
+                        )}
                       </li>
                     ))}
                   </ul>
@@ -1435,6 +1463,10 @@ function Reorganize({
               )}
             </div>
           )}
+        <p>
+          Progress and stop controls stay available when you leave this page.
+          Stopping finishes the current file safely.
+        </p>
         <details className="organization-new-task">
           <summary>Start a track cleanup</summary>
           <TrackCleanup kind="subtitles" />

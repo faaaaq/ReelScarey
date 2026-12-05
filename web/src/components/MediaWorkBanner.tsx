@@ -41,6 +41,8 @@ export type TitleQueueFile = {
   year?: number;
   kind?: string;
   relative_path: string;
+  next_attempt: number;
+  retry: boolean;
 };
 
 export type TitleQueue = {

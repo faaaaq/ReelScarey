@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 )
 
 // TitleQueueStatus is the durable state of the automatic embedded-title queue:
@@ -33,6 +34,8 @@ type TitleQueueFile struct {
 	Year         *int   `json:"year,omitempty"`
 	Kind         string `json:"kind,omitempty"`
 	RelativePath string `json:"relative_path"`
+	NextAttempt  int64  `json:"next_attempt"`
+	Retry        bool   `json:"retry"` // next_attempt is in the future: the file failed an attempt and is waiting out its retry delay
 }
 
 // titleQueuePreviewLimit bounds how many pending files the status names. The
@@ -81,9 +84,11 @@ func (s *Service) TitleQueue(ctx context.Context) (TitleQueueStatus, error) {
 
 // titleQueueFiles lists the next files the worker would claim. A registered
 // file with no catalog row is skipped here but still counted by Pending, so the
-// totals stay honest; the listing is capped at titleQueuePreviewLimit.
+// totals stay honest; the listing is capped at titleQueuePreviewLimit. A row
+// whose next_attempt is still in the future failed an attempt and is waiting out
+// its retry delay, so the preview names that honestly.
 func (s *Service) titleQueueFiles(ctx context.Context) ([]TitleQueueFile, error) {
-	rows, e := s.db.QueryContext(ctx, `SELECT f.id,m.id,m.title,m.year,m.kind,f.relative_path
+	rows, e := s.db.QueryContext(ctx, `SELECT f.id,m.id,m.title,m.year,m.kind,f.relative_path,v.next_attempt
 		FROM video_title_updates v
 		JOIN media_files f ON f.id=v.media_file_id
 		JOIN media_items m ON m.id=COALESCE(f.movie_id,f.series_id)
@@ -92,17 +97,19 @@ func (s *Service) titleQueueFiles(ctx context.Context) ([]TitleQueueFile, error)
 		return nil, e
 	}
 	defer rows.Close()
+	now := time.Now().Unix()
 	var files []TitleQueueFile
 	for rows.Next() {
 		var file TitleQueueFile
 		var year sql.NullInt64
-		if e = rows.Scan(&file.FileID, &file.MediaID, &file.Title, &year, &file.Kind, &file.RelativePath); e != nil {
+		if e = rows.Scan(&file.FileID, &file.MediaID, &file.Title, &year, &file.Kind, &file.RelativePath, &file.NextAttempt); e != nil {
 			return nil, e
 		}
 		if year.Valid {
 			v := int(year.Int64)
 			file.Year = &v
 		}
+		file.Retry = file.NextAttempt > now
 		files = append(files, file)
 	}
 	return files, rows.Err()

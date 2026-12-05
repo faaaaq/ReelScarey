@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"testing"
+	"time"
 )
 
 // The durable title queue reports how much work waits, a pause stops the worker
@@ -126,5 +127,25 @@ func TestTitleQueueNamesPendingAndActiveWork(t *testing.T) {
 	}
 	if q.ActiveID != "active-title" || q.ActiveTitle != "Untitled Feature" || q.ActivePath != "Movies/Review 22/22.mkv" {
 		t.Fatalf("active work = %+v", q)
+	}
+
+	// A future next_attempt means the file failed and waits out its retry
+	// delay. It sorts last, so leave room in the bounded preview to name it.
+	retryAt := time.Now().Unix() + 300
+	for offset, id := range []int{22, 21, 20} {
+		if _, err = f.db.Exec(`UPDATE video_title_updates SET next_attempt=? WHERE media_file_id=?`, retryAt+int64(offset), id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if q, err = f.s.TitleQueue(ctx); err != nil {
+		t.Fatal(err)
+	}
+	claimable := q.Files[0]
+	if claimable.FileID != 19 || claimable.Retry || claimable.NextAttempt != 981 {
+		t.Fatalf("claimable file = %+v", claimable)
+	}
+	retrying := q.Files[len(q.Files)-1]
+	if retrying.FileID != 22 || !retrying.Retry || retrying.NextAttempt != retryAt {
+		t.Fatalf("retrying file = %+v, want a retry at %d", retrying, retryAt)
 	}
 }
