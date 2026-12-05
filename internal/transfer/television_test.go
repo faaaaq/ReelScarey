@@ -36,6 +36,43 @@ func setupTV(t *testing.T) (*workflowFixture, int64, []TVTarget) {
 	}
 	return f, item.ID, targets
 }
+func TestSearchTVTargetsMissingRegistrations(t *testing.T) {
+	f, id, targets := setupTV(t)
+	ctx := context.Background()
+	// The reconciler marked every registered file missing: the episode files
+	// stay linked to paths that are no longer on disk, so the season search
+	// must still find targets for them.
+	res, e := f.db.Exec(`INSERT INTO media_files(series_id,relative_path,size_bytes,sha256,probe_json,imported_at,origin,missing_at) VALUES(?,'TV Shows/Test Show/Season 1/gone.mkv',10,'gone','{}',1,'existing',unixepoch())`, id)
+	if e != nil {
+		t.Fatal(e)
+	}
+	fileID, e := res.LastInsertId()
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, target := range targets {
+		if _, e = f.db.Exec(`INSERT INTO episode_files(episode_id,media_file_id) VALUES(?,?)`, target.EpisodeID, fileID); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if out, e := f.s.SearchTV(ctx, id, 1, 0, ""); e != nil || len(out) != 1 {
+		t.Fatal("a missing registration blocked the season search", out, e)
+	}
+	// The files are back on disk: the same registrations now cover every
+	// episode and the search must refuse honestly instead of replacing them.
+	if _, e = f.db.Exec(`UPDATE media_files SET missing_at=NULL WHERE id=?`, fileID); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = f.s.SearchTV(ctx, id, 1, 0, ""); e == nil {
+		t.Fatal("present registrations did not block the season search")
+	} else {
+		var p *Error
+		if !errors.As(e, &p) || p.Code != "no_episode_targets" {
+			t.Fatal("unexpected search refusal", e)
+		}
+	}
+}
+
 func queueSeason(t *testing.T, f *workflowFixture, id int64) Job {
 	t.Helper()
 	out, e := f.s.SearchTV(context.Background(), id, 1, 0, "")

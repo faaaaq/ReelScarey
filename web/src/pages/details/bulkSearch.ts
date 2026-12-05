@@ -121,7 +121,10 @@ export function useBulkSearch() {
             run.started_at >= started.current - 2,
         );
         const activeRun = fresh.find(
-          (run) => run.state === "running" || run.state === "scheduled",
+          (run) =>
+            run.state === "running" ||
+            run.state === "scheduled" ||
+            run.state === "retrying",
         );
         const checked = fresh.reduce((total, run) => total + run.checked, 0);
         const queued = fresh.reduce((total, run) => total + run.queued, 0);
@@ -137,7 +140,9 @@ export function useBulkSearch() {
         const busy = runs.find(
           (run) =>
             run.id === baseline.current &&
-            (run.state === "running" || run.state === "scheduled"),
+            (run.state === "running" ||
+              run.state === "scheduled" ||
+              run.state === "retrying"),
         );
         const watching = !!activeRun || pending || (!fresh.length && !!busy);
         if (!watching) {

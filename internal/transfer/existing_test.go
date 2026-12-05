@@ -272,6 +272,50 @@ type existingProbeFunc func(context.Context, *os.File) (Probe, error)
 func (f existingProbeFunc) Probe(ctx context.Context, file *os.File) (Probe, error) {
 	return f(ctx, file)
 }
+func TestExistingTVRegistrationReplacesMissingRegistration(t *testing.T) {
+	f, id, targets := setupTV(t)
+	ctx := context.Background()
+	res, e := f.db.Exec(`INSERT INTO media_files(series_id,relative_path,size_bytes,sha256,probe_json,imported_at,origin,missing_at) VALUES(?,'TV Shows/Test Show/Season 1/gone.mkv',10,'gone','{}',1,'existing',unixepoch())`, id)
+	if e != nil {
+		t.Fatal(e)
+	}
+	goneID, e := res.LastInsertId()
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, target := range targets {
+		if _, e = f.db.Exec(`INSERT INTO episode_files(episode_id,media_file_id) VALUES(?,?)`, target.EpisodeID, goneID); e != nil {
+			t.Fatal(e)
+		}
+	}
+	existingVideo(t, f, "TV Shows/Test Show/Season 1/back.mkv", []byte("owned fixture"))
+	scan, e := f.s.StartLibraryScan(ctx, "series")
+	if e != nil {
+		t.Fatal(e)
+	}
+	file := finishScan(t, f, scan.ID).Items[0]
+	// The file moved on disk: registering it for an episode whose registration
+	// is missing replaces that registration instead of being refused.
+	if e = f.s.RegisterDiscovered(ctx, file.ID, ExistingRegistration{MediaID: id, Episodes: []int64{targets[0].EpisodeID}, Reviewed: true}); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = f.s.ProcessLibraryNext(ctx); e != nil {
+		t.Fatal(e)
+	}
+	// A present registration still occupies its episode: re-registering the
+	// same file with a different match refuses, and an episode whose file is
+	// present again refuses too.
+	if e = f.s.RegisterDiscovered(ctx, file.ID, ExistingRegistration{MediaID: id, Episodes: []int64{targets[1].EpisodeID}, Reviewed: true}); e == nil {
+		t.Fatal("a registered file was silently re-registered")
+	}
+	if _, e = f.db.Exec(`UPDATE media_files SET missing_at=NULL WHERE id=?`, goneID); e != nil {
+		t.Fatal(e)
+	}
+	if e = f.s.RegisterDiscovered(ctx, file.ID, ExistingRegistration{MediaID: id, Episodes: []int64{targets[1].EpisodeID}, Reviewed: true}); e == nil {
+		t.Fatal("a present registration did not occupy its episode")
+	}
+}
+
 func TestExistingChangedFilesAndLeaseFences(t *testing.T) {
 	for _, mode := range []string{"before", "replace", "during", "lease"} {
 		t.Run(mode, func(t *testing.T) {

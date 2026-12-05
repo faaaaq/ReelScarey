@@ -52,7 +52,7 @@ func (s *Service) searchTV(ctx context.Context, seriesID int64, season, episode 
 	if loaded == "" {
 		return nil, problem("episodes_not_loaded", "Load this season's episodes before searching for releases.")
 	}
-	rows, e := s.db.QueryContext(ctx, `SELECT e.id,e.tmdb_id,s.number,e.number,e.title,a.absolute_number FROM episodes e JOIN seasons s ON s.id=e.season_id JOIN media_items m ON m.id=s.series_id LEFT JOIN anime_episode_numbers a ON a.episode_id=e.id WHERE s.series_id=? AND s.number=? AND (?=0 OR e.number=?) AND (?<>0 OR ? OR (m.monitored=1 AND s.monitored=1 AND e.monitored=1)) AND (? OR NOT EXISTS(SELECT 1 FROM episode_files f WHERE f.episode_id=e.id)) ORDER BY e.number LIMIT 101`, seriesID, season, episode, episode, episode, includeAvailable, includeAvailable)
+	rows, e := s.db.QueryContext(ctx, `SELECT e.id,e.tmdb_id,s.number,e.number,e.title,a.absolute_number FROM episodes e JOIN seasons s ON s.id=e.season_id JOIN media_items m ON m.id=s.series_id LEFT JOIN anime_episode_numbers a ON a.episode_id=e.id WHERE s.series_id=? AND s.number=? AND (?=0 OR e.number=?) AND (?<>0 OR ? OR (m.monitored=1 AND s.monitored=1 AND e.monitored=1)) AND (? OR NOT EXISTS(SELECT 1 FROM episode_files f JOIN media_files mf ON mf.id=f.media_file_id WHERE f.episode_id=e.id AND mf.missing_at IS NULL)) ORDER BY e.number LIMIT 101`, seriesID, season, episode, episode, episode, includeAvailable, includeAvailable)
 	if e != nil {
 		return nil, e
 	}

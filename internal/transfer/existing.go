@@ -793,7 +793,12 @@ func existingTargetFree(ctx context.Context, tx *sql.Tx, id int64, kind string, 
 			return problem("episode_busy", "An episode is reserved by an active download. Finish or cancel it before registering another version.")
 		}
 		if !allowVersions {
-			if e := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM episode_files WHERE episode_id=?`, t.EpisodeID).Scan(&count); e != nil {
+			// A registration whose file the reconciler marked missing no longer
+			// occupies the episode: the file is not on disk at its registered
+			// path, so an existing-file registration may replace it. The stale
+			// row stays as the last known location until duplicate review or a
+			// successful import resolves it.
+			if e := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM episode_files ef JOIN media_files mf ON mf.id=ef.media_file_id WHERE ef.episode_id=? AND mf.missing_at IS NULL`, t.EpisodeID).Scan(&count); e != nil {
 				return e
 			}
 			if count > 0 {

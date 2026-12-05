@@ -35,7 +35,7 @@ function stubIntervals() {
   return intervals;
 }
 
-type RunPhase = "none" | "running" | "completed";
+type RunPhase = "none" | "running" | "completed" | "retrying";
 
 function stubScheduler(state: { run: RunPhase; schedule: boolean }) {
   const fetch = vi.fn(async (url: string) => {
@@ -52,15 +52,17 @@ function stubScheduler(state: { run: RunPhase; schedule: boolean }) {
                     state.run === "completed"
                       ? Math.floor(Date.now() / 1000) + 1
                       : 0,
-                  state: state.run === "completed" ? "completed" : "running",
+                  state: state.run === "completed" ? "completed" : state.run,
                   message:
                     state.run === "completed"
                       ? "Search complete."
-                      : "Searching.",
+                      : state.run === "retrying"
+                        ? "A provider or storage request failed. The search will retry with backoff."
+                        : "Searching.",
                   mode: "download",
-                  checked: 40,
-                  queued: 5,
-                  matched: 5,
+                  checked: state.run === "retrying" ? 0 : 40,
+                  queued: state.run === "retrying" ? 0 : 5,
+                  matched: state.run === "retrying" ? 0 : 5,
                 },
               ],
       });
@@ -130,6 +132,26 @@ describe("bulk search polling", () => {
     }
     expect(screen.getByTestId("phase")).toHaveTextContent("running");
     expect(screen.getByRole("status")).toHaveTextContent("Starting search…");
+  });
+
+  it("keeps watching while a run retries its provider requests", async () => {
+    const state = { run: "none" as RunPhase, schedule: false };
+    stubScheduler(state);
+    const poll = await start("movie");
+    state.run = "retrying";
+    state.schedule = true;
+    await act(async () => poll.run());
+    expect(screen.getByTestId("phase")).toHaveTextContent("running");
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Searching… 0 checked, 0 queued.",
+    );
+    state.run = "completed";
+    state.schedule = false;
+    await act(async () => poll.run());
+    expect(screen.getByTestId("phase")).toHaveTextContent("done");
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Searched 40 items; found 5 matching releases and queued 5 downloads.",
+    );
   });
 
   it("reports the counts so far and says the search continues at the watch bound", async () => {

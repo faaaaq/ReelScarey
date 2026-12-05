@@ -132,7 +132,7 @@ func (s *Service) manualTargets(ctx context.Context, seriesID int64, season int,
 	if len(episodes) > 100 {
 		return nil, problem("too_many_episodes", "A season download supports up to 100 selected missing episodes. Choose individual episodes or reduce the season's selections.")
 	}
-	query := `SELECT e.id,e.tmdb_id,s.number,e.number,e.title,a.absolute_number FROM episodes e JOIN seasons s ON s.id=e.season_id JOIN media_items m ON m.id=s.series_id LEFT JOIN anime_episode_numbers a ON a.episode_id=e.id WHERE s.series_id=? AND s.number=? AND (m.monitored=1 AND s.monitored=1 AND e.monitored=1) AND NOT EXISTS(SELECT 1 FROM episode_files f WHERE f.episode_id=e.id)`
+	query := `SELECT e.id,e.tmdb_id,s.number,e.number,e.title,a.absolute_number FROM episodes e JOIN seasons s ON s.id=e.season_id JOIN media_items m ON m.id=s.series_id LEFT JOIN anime_episode_numbers a ON a.episode_id=e.id WHERE s.series_id=? AND s.number=? AND (m.monitored=1 AND s.monitored=1 AND e.monitored=1) AND NOT EXISTS(SELECT 1 FROM episode_files f JOIN media_files mf ON mf.id=f.media_file_id WHERE f.episode_id=e.id AND mf.missing_at IS NULL)`
 	args := []any{seriesID, season}
 	if len(episodes) > 0 {
 		places := make([]string, len(episodes))
