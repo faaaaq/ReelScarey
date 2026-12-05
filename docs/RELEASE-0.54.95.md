@@ -63,4 +63,27 @@
 
 ## Publication and live deployment
 
-Recorded after publication.
+Docker publication run `47481378433` passed: the verify gate, the amd64 and
+arm64 builds and the manifest job all succeeded. The verified
+multi-architecture manifest digest for `0.54.95`, `latest` and the release
+commit tag (`sha-a8904c9`) is
+`sha256:2f3edf06abbea643bd4dc3b50a20c1e6b3ab37cb3f57b916b0036137767f3142`.
+Build provenance was attested. Branch CI run `47478151991` passed on the code
+commit `da7e7bb` before the release commit was pushed, and that commit's
+sha-tag image build run `47478151978` completed first so no two publish jobs
+ran concurrently. An earlier sha-tag build run for the release-doc-only
+commit (`47478143281`, started seconds earlier by the documentation push)
+failed in its verify stage while both builds ran concurrently; it carries no
+release content and the release build above passed with the same pipeline.
+
+Live deployment completed on 2026-12-05 against `scareypit`. The Compose file
+was backed up to `compose.yml.bak-0.54.95` and the configuration tree to
+`config-backup-0.54.95` (database, secrets key and state); the image was
+changed to the `0.54.95` tag, pulled and the container recreated. The running
+image digest matches the published manifest above, startup logged version
+`0.54.95` and the container reports healthy. Migrations 124 and 125 applied
+(`video_title_updates.attempts`, `media_files.checked_at`/`missing_at`
+verified in the live schema). The only warning is the pre-existing IRC source
+that has TLS verification disabled by owner choice.
+
+
