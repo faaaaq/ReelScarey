@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -147,6 +148,53 @@ func TestPlanningTitleOrderIgnoresLeadingThe(t *testing.T) {
 	}
 }
 
+func TestCalendarGridSpansVisibleWeeksWithoutPaging(t *testing.T) {
+	s, db := planningFixture(t)
+	ctx := context.Background()
+	// September 2026 renders lead-in days from August and trailing days from
+	// October. Compute the span the same way the store does instead of
+	// hard-coding weekdays.
+	month := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
+	last := month.AddDate(0, 1, -1)
+	gridStart := month.AddDate(0, 0, -int(month.Weekday()))
+	gridEnd := last.AddDate(0, 0, 6-int(last.Weekday()))
+	if gridStart.Month() == month.Month() || gridEnd.Month() == month.Month() {
+		t.Fatalf("September 2026 does not need adjacent grid weeks: %s..%s", gridStart, gridEnd)
+	}
+	insert := func(tmdb int, title, date string) {
+		t.Helper()
+		if _, e := db.Exec(`INSERT INTO media_items(kind,tmdb_id,title,monitored,release_date) VALUES('movie',?,?,1,?)`, tmdb, title, date); e != nil {
+			t.Fatal(title, e)
+		}
+	}
+	for i := range 60 {
+		insert(5000+i, fmt.Sprintf("Grid episode %02d", i), "2026-09-10")
+	}
+	insert(6000, "Grid start", gridStart.Format(time.DateOnly))
+	insert(6001, "Grid end", gridEnd.Format(time.DateOnly))
+	insert(6002, "Grid before", gridStart.AddDate(0, 0, -1).Format(time.DateOnly))
+	insert(6003, "Grid after", gridEnd.AddDate(0, 0, 1).Format(time.DateOnly))
+
+	plain, e := s.Calendar(ctx, PlanningFilter{Month: "2026-09", Status: "all", Query: "Grid", OnlyMonitored: true}, planningNow)
+	if e != nil || plain.Limit != 50 || plain.Page != 1 || plain.Total != 60 || len(plain.Items) != 50 {
+		t.Fatalf("month-clamped calendar changed: %+v (%v)", plain, e)
+	}
+	grid, e := s.Calendar(ctx, PlanningFilter{Month: "2026-09", Status: "all", Query: "Grid", OnlyMonitored: true, Page: 3, Grid: true}, planningNow)
+	if e != nil || grid.Limit != planningGridLimit || grid.Page != 1 || grid.Total != 62 || len(grid.Items) != 62 {
+		t.Fatalf("grid calendar did not span the visible weeks: total=%d items=%d page=%d limit=%d (%v)", grid.Total, len(grid.Items), grid.Page, grid.Limit, e)
+	}
+	dates := map[string]bool{}
+	for _, v := range grid.Items {
+		dates[v.Date] = true
+		if v.Date == gridStart.AddDate(0, 0, -1).Format(time.DateOnly) || v.Date == gridEnd.AddDate(0, 0, 1).Format(time.DateOnly) {
+			t.Fatal("grid escaped its visible weeks", v)
+		}
+	}
+	if !dates[gridStart.Format(time.DateOnly)] || !dates[gridEnd.Format(time.DateOnly)] {
+		t.Fatalf("grid omitted adjacent-month days: %v", dates)
+	}
+}
+
 func TestCalendarIncludesSharedEpisodesOnceAndUsesConfiguredLocalDate(t *testing.T) {
 	s, _ := planningFixture(t)
 	ctx := context.Background()
@@ -264,7 +312,7 @@ func TestPlanningLiteralSearchValidationAndStablePagination(t *testing.T) {
 	if e != nil || len(b.Items) != 10 || a.Items[49].MediaID >= b.Items[0].MediaID {
 		t.Fatal("unstable pagination", e)
 	}
-	for _, f := range []PlanningFilter{{Kind: "episode"}, {Page: -1}, {Page: 100001}, {Query: "bad\x00query"}, {Status: "unknown"}, {Month: "2026-10"}, {Status: "available"}} {
+	for _, f := range []PlanningFilter{{Kind: "episode"}, {Page: -1}, {Page: 100001}, {Query: "bad\x00query"}, {Status: "unknown"}, {Month: "2026-10"}, {Status: "available"}, {Grid: true}} {
 		if _, e = s.Wanted(ctx, f, planningNow); !errors.Is(e, ErrPlanningInput) {
 			t.Fatal("invalid wanted filter accepted", f, e)
 		}

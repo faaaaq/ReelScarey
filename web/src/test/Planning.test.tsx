@@ -321,6 +321,51 @@ describe("wanted and release planning", () => {
     expect(localStorage.getItem("reelscarey.calendar.view")).toBe("agenda");
     localStorage.removeItem("reelscarey.calendar.view");
   });
+  it("requests the whole month grid and fills adjacent-month cells", async () => {
+    const fetch = setup((url) =>
+      url.includes("/calendar?")
+        ? Response.json({
+            ...data(true, "2026-09"),
+            items: [
+              movie,
+              { ...episode, available: true, status: "available" },
+              {
+                ...movie,
+                media_id: 7,
+                title: "Grid neighbour",
+                date: "2026-10-01",
+              },
+            ],
+            total: 3,
+          })
+        : undefined,
+    );
+    mount("/calendar?month=2026-09");
+    await screen.findByRole("heading", { name: "September 2026" });
+    const gridUrl = fetch.mock.calls
+      .map((c) => c[0])
+      .filter((u) => u.includes("/calendar?"))
+      .at(-1)!;
+    expect(new URL(gridUrl, "http://fixture").searchParams.get("grid")).toBe(
+      "1",
+    );
+    const cell = screen.getByRole("cell", { name: "Oct 1, 2026" });
+    expect(cell).toHaveClass("is-outside");
+    expect(
+      within(cell).getByRole("button", { name: /Grid neighbour/ }),
+    ).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Agenda" }));
+    await screen.findByRole("table", { name: "Calendar agenda" });
+    await waitFor(() => {
+      const url = fetch.mock.calls
+        .map((c) => c[0])
+        .filter((u) => u.includes("/calendar?"))
+        .at(-1)!;
+      expect(new URL(url, "http://fixture").searchParams.has("grid")).toBe(
+        false,
+      );
+    });
+  });
   it("labels movie release kinds and shows every saved date in the entry dialog", async () => {
     const fetch = setup();
     mount("/calendar?month=2026-10");

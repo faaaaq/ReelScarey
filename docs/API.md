@@ -659,17 +659,22 @@ Calendar additionally accepts month YYYY-MM (default is the current month in the
 server's configured timezone)
 and a calendar-only `release` filter: `all`, `theatrical`, `digital` or
 `physical` (default `all`). Supplying `release` to `/api/v1/wanted` is rejected.
+Calendar also accepts `grid`: `grid=1` returns the whole Sunday-first visible
+weeks (including adjacent-month days) for the month-grid view, forces page 1 and
+uses a bounded limit of 1000 instead of 50; an empty value behaves like omitting
+it. Any other `grid` value, and `grid` on `/api/v1/wanted`, return 400.
 Unknown/repeated keys and invalid values return 400.
 Wanted defaults to status missing; Calendar to all; monitoring defaults to
 effectively monitored. Query is literal, up to 200 UTF-8 bytes without controls;
 page is 1–100000.
 
 Responses contain items, status counts, coverage.unloaded_seasons/undated,
-total/page/limit (50), as_of_date and effective month/kind/status/query/
-monitored_only. Counts ignore the selected status but follow other filters and
-the view's scope (Wanted excludes registrations; Calendar includes dated items
-in its month). Undated coverage counts untracked, unavailable undated items that
-can be reviewed with Wanted's undated filter. Entries contain kind/media_id,
+total/page/limit (50; 1000 for a `grid=1` calendar request), as_of_date and
+effective month/kind/status/query/monitored_only. Counts ignore the selected
+status but follow other filters and the view's scope (Wanted excludes
+registrations; Calendar includes dated items in its month, or in the visible
+weeks when `grid=1`). Undated coverage counts untracked, unavailable undated
+items that can be reviewed with Wanted's undated filter. Entries contain kind/media_id,
 nullable episode_id/year/season/episode, title/episode_title, normalized date,
 `release_kind` (empty, theatrical, digital or physical), the saved
 `theatrical_date`/`digital_date`/`physical_date` (empty when unknown; TV entries

@@ -17,6 +17,9 @@ type PlanningFilter struct {
 	Kind, Status, Query, Month, Release string
 	OnlyMonitored                       bool
 	Page                                int
+	// Grid asks Calendar for the month grid's complete Sunday-first weeks
+	// instead of only the calendar month. Wanted rejects it.
+	Grid bool
 }
 type PlanningEntry struct {
 	Kind              string `json:"kind"`
@@ -155,9 +158,22 @@ func planningText(s string) string {
 func (s *Store) Wanted(ctx context.Context, f PlanningFilter, now time.Time) (PlanningPage, error) {
 	return s.planning(ctx, f, now, false)
 }
+
+// Calendar lists a month's dated entries. A plain request is clamped strictly
+// to the month and paginated 50 at a time; f.Grid widens the same query to the
+// complete Sunday-first weeks the month grid renders (so adjacent-month cells
+// are filled), forces page 1 and uses planningGridLimit. The grid renders one
+// month, so more than planningGridLimit entries in that span truncate honestly
+// and the page reports a total larger than its items.
 func (s *Store) Calendar(ctx context.Context, f PlanningFilter, now time.Time) (PlanningPage, error) {
 	return s.planning(ctx, f, now, true)
 }
+
+// planningGridLimit bounds one month-grid read. The grid is a single
+// unpaginated view; a busier span is truncated rather than silently paged, and
+// the response's total still tells the client how much it did not render.
+const planningGridLimit = 1000
+
 func (s *Store) planning(ctx context.Context, f PlanningFilter, now time.Time, calendar bool) (PlanningPage, error) {
 	if len(f.Query) > 200 || !utf8.ValidString(f.Query) || strings.ContainsFunc(f.Query, unicode.IsControl) {
 		return PlanningPage{}, ErrPlanningInput
@@ -180,10 +196,11 @@ func (s *Store) planning(ctx context.Context, f PlanningFilter, now time.Time, c
 	}
 	validStatus := f.Status == "all" || f.Status == "missing" || f.Status == "upcoming" || f.Status == "undated" || f.Status == "downloading" || f.Status == "attention" || (calendar && f.Status == "available")
 	validRelease := f.Release == "all" || (calendar && (f.Release == "theatrical" || f.Release == "digital" || f.Release == "physical"))
-	if !validStatus || !validRelease || (f.Kind != "all" && f.Kind != "movie" && f.Kind != "series") || f.Page < 1 || f.Page > 100000 || len(f.Query) > 200 || !utf8.ValidString(f.Query) || strings.ContainsFunc(f.Query, unicode.IsControl) || (!calendar && f.Month != "") {
+	if !validStatus || !validRelease || (f.Kind != "all" && f.Kind != "movie" && f.Kind != "series") || f.Page < 1 || f.Page > 100000 || len(f.Query) > 200 || !utf8.ValidString(f.Query) || strings.ContainsFunc(f.Query, unicode.IsControl) || (!calendar && (f.Month != "" || f.Grid)) {
 		return PlanningPage{}, ErrPlanningInput
 	}
 	monthEnd := ""
+	gridStart, gridEnd := "", ""
 	if calendar {
 		if f.Month == "" {
 			f.Month = now.Format("2006-01")
@@ -192,9 +209,22 @@ func (s *Store) planning(ctx context.Context, f PlanningFilter, now time.Time, c
 		if e != nil || len(f.Month) != 7 || month.Year() < 1 || month.Year() > 9999 {
 			return PlanningPage{}, ErrPlanningInput
 		}
-		monthEnd = month.AddDate(0, 1, -1).Format(time.DateOnly)
+		last := month.AddDate(0, 1, -1)
+		monthEnd = last.Format(time.DateOnly)
+		if f.Grid {
+			// The grid view shows whole Sunday-first weeks. Widen the same
+			// month query to that visible span, keep the stable ordering and
+			// page mechanics, and start at page 1 because there is one grid.
+			f.Page = 1
+			gridStart = month.AddDate(0, 0, -int(month.Weekday())).Format(time.DateOnly)
+			gridEnd = last.AddDate(0, 0, 6-int(last.Weekday())).Format(time.DateOnly)
+		}
 	}
-	out := PlanningPage{Items: []PlanningEntry{}, Page: f.Page, Limit: 50, AsOfDate: now.Format(time.DateOnly), Month: f.Month, Kind: f.Kind, Status: f.Status, Query: f.Query, OnlyMonitored: f.OnlyMonitored}
+	limit := 50
+	if calendar && f.Grid {
+		limit = planningGridLimit
+	}
+	out := PlanningPage{Items: []PlanningEntry{}, Page: f.Page, Limit: limit, AsOfDate: now.Format(time.DateOnly), Month: f.Month, Kind: f.Kind, Status: f.Status, Query: f.Query, OnlyMonitored: f.OnlyMonitored}
 	match := planningText(f.Query)
 	calendarValue := 0
 	if calendar {
@@ -204,8 +234,12 @@ func (s *Store) planning(ctx context.Context, f PlanningFilter, now time.Time, c
 	scope := ` WHERE available=0`
 	var scopeArgs []any
 	if calendar {
+		start, end := f.Month+"-01", monthEnd
+		if f.Grid {
+			start, end = gridStart, gridEnd
+		}
 		scope = ` WHERE date>=? AND date<=? AND (?='all' OR release_kind=?)`
-		scopeArgs = []any{f.Month + "-01", monthEnd, f.Release, f.Release}
+		scopeArgs = []any{start, end, f.Release, f.Release}
 	}
 	// A deferred read transaction on one pinned connection never takes the
 	// database write lock. The previous BEGIN IMMEDIATE transaction (the pool's

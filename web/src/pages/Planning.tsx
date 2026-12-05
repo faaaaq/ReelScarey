@@ -287,10 +287,16 @@ export function Planning({ calendar = false }: { calendar?: boolean }) {
     }
   }
   const base = calendar ? "/calendar" : "/wanted";
+  const monthView = calendar && view === "month";
+  // The month grid is one unpaginated view: ask for the visible weeks around
+  // the month so leading/trailing cells render. Agenda/list views and Wanted
+  // stay paged.
+  const resourceParams = new URLSearchParams(params);
+  if (monthView) resourceParams.set("grid", "1");
   // Calendar and Wanted refresh while they are open. This keeps queue states
   // and newly finished downloads current without losing scroll or dialogs.
   const resource = useLiveResource<PlanningData>(
-    `${base}?${params.toString()}`,
+    `${base}?${resourceParams.toString()}`,
     calendar ? 25000 : 30000,
   );
   const data = resource.data;
@@ -316,7 +322,6 @@ export function Planning({ calendar = false }: { calendar?: boolean }) {
   undated.delete("page");
   undated.set("status", "undated");
   const today = data?.as_of_date?.slice(0, 7) ?? "";
-  const monthView = calendar && view === "month";
   const noticeKeys = [
     ...(data && data.coverage.unloaded_seasons > 0
       ? ["coverage-unloaded-seasons"]
@@ -650,10 +655,8 @@ export function Planning({ calendar = false }: { calendar?: boolean }) {
               <>
                 {data.total > data.items.length && (
                   <Alert kind="info" dismissKey="calendar-page-limit">
-                    This month has {data.total} items; the grid shows{" "}
-                    {(data.page - 1) * data.limit + 1}–
-                    {Math.min(data.page * data.limit, data.total)}. Use the
-                    pages below for the rest.
+                    This grid has {data.total} items; only the first{" "}
+                    {data.limit} are shown. Narrow the filters to see the rest.
                   </Alert>
                 )}
                 <MonthGrid
@@ -998,8 +1001,8 @@ function MonthGrid({
       {outside.length > 0 && (
         <Alert kind="warning">
           {outside.length} {outside.length === 1 ? "item has" : "items have"} a
-          date outside this month and {outside.length === 1 ? "is" : "are"}{" "}
-          listed in the Agenda view.
+          date outside the visible weeks and{" "}
+          {outside.length === 1 ? "is" : "are"} listed in the Agenda view.
         </Alert>
       )}
     </>

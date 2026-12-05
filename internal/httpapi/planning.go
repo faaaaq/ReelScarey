@@ -16,6 +16,7 @@ func (s *Server) planning(w http.ResponseWriter, r *http.Request) {
 	if calendar {
 		allowed["month"] = true
 		allowed["release"] = true
+		allowed["grid"] = true
 	}
 	values, parseErr := url.ParseQuery(r.URL.RawQuery)
 	if parseErr != nil {
@@ -33,6 +34,12 @@ func (s *Server) planning(w http.ResponseWriter, r *http.Request) {
 			fail(w, 400, "invalid_planning", library.ErrPlanningInput.Error())
 			return
 		}
+		// grid=1 asks for the month grid's whole visible-week span. Only "1"
+		// turns it on; an empty value is the same as omitting it.
+		if grid, present := values["grid"]; present && grid[0] != "" && grid[0] != "1" {
+			fail(w, 400, "invalid_planning", library.ErrPlanningInput.Error())
+			return
+		}
 	}
 	page, ok := pageNumber(r, 100000)
 	if !ok {
@@ -44,7 +51,7 @@ func (s *Server) planning(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "invalid_planning", library.ErrPlanningInput.Error())
 		return
 	}
-	f := library.PlanningFilter{Kind: values.Get("kind"), Status: values.Get("status"), Query: values.Get("query"), Month: values.Get("month"), Release: values.Get("release"), OnlyMonitored: monitored != "all", Page: page}
+	f := library.PlanningFilter{Kind: values.Get("kind"), Status: values.Get("status"), Query: values.Get("query"), Month: values.Get("month"), Release: values.Get("release"), OnlyMonitored: monitored != "all", Page: page, Grid: calendar && values.Get("grid") == "1"}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	var out library.PlanningPage

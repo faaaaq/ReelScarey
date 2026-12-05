@@ -52,9 +52,13 @@ Calendar is a chronological monthly agenda of saved movie release dates and load
 episode air dates, including registered items. Previous/next month, the month
 picker and Current month retain other filters. Months are validated as YYYY-MM,
 years 0001–9999, and default to the server's current month in its configured
-timezone (`TZ`; UTC when unset). Pagination remains explicit so a busy month is
-not silently truncated. Dates are civil dates displayed without shifting the date
-to the browser's time zone.
+timezone (`TZ`; UTC when unset). The month grid is one unpaginated view: it
+requests `grid=1`, so the server returns the complete Sunday-first weeks the grid
+renders (including adjacent-month leading/trailing days), forces page 1 and
+bounds the read at 1000 items. If a single grid span is busier than that, the
+items are truncated and the page says so instead of paging silently. Agenda/list
+views keep the ordinary 50-item paging. Dates are civil dates displayed without
+shifting the date to the browser's time zone.
 
 A movie has one canonical `release_date` plus optional theatrical, digital and
 physical dates saved from TMDb release metadata. Calendar lists one row per known
@@ -89,12 +93,14 @@ GET `/api/v1/wanted` and `/api/v1/calendar` require the administrator session.
 Supported parameters: kind (all/movie/series), status, monitored (monitored/all),
 query (up to 200 UTF-8 bytes, no controls), page (1–100000), plus month for
 Calendar and its calendar-only release filter (all/theatrical/digital/physical,
-default all). Supplying release to Wanted is rejected. Unknown or repeated
+default all) and `grid` (`1` for the month grid's visible weeks). Supplying
+release or grid to Wanted is rejected. Unknown or repeated
 parameters and invalid filters return 400. SQL parameters escape LIKE wildcards,
 so `%`, `_` and backslash searches are literal; SQLite's built-in
 case-insensitive matching applies to ASCII letters.
 
-Responses include items, filtered status counts, coverage, total/page/limit,
+Responses include items, filtered status counts, coverage, total/page/limit (50,
+or 1000 for a grid=1 calendar request),
 as_of_date, month and effective filters. Items contain catalog IDs, normalized date,
 release kind and the three saved movie dates, monitoring explanation, registration
 status and non-secret tracked job ID/state/protocol. Credentials, client addresses,
